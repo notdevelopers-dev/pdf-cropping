@@ -8,6 +8,9 @@
 <meta name="description" content="Trim the white space around the pages of a PDF. Runs in your browser; files are never uploaded.">
 <title>Crop PDF margins</title>
 <link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#2e5e4e">
 <link rel="preload" href="fonts/archivo-latin-var.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 <script type="module" src="app.mjs"></script>
@@ -17,6 +20,11 @@
   <header class="intro">
     <h1>Crop PDF margins</h1>
     <p>Trims the white space around every page. Your files are processed in this browser and never uploaded.</p>
+    <p class="offline" id="offline" hidden>Saved in this browser, so it also works offline.</p>
+    <div class="update" id="update" role="status" hidden>
+      <span id="update-text">A new version of this page is ready.</span>
+      <button type="button" id="update-reload">Reload</button>
+    </div>
   </header>
 
   <section class="sheet settings" aria-labelledby="settings-title">
@@ -55,7 +63,16 @@
       <p class="cmd-status" id="cmd-status" aria-live="polite"></p>
       <button type="button" class="link" id="cmd-reset" hidden>Use the settings above</button>
     </details>
-    <button type="button" class="link" id="defaults">Restore default settings</button>
+    <div class="settings-file">
+      <p class="hint">Your settings are remembered in this browser.</p>
+      <div class="settings-actions">
+        <button type="button" class="link" id="settings-export">Save settings to a file</button>
+        <button type="button" class="link" id="settings-import">Load settings from a file</button>
+        <button type="button" class="link" id="defaults">Restore default settings</button>
+      </div>
+      <input type="file" id="settings-file" accept=".json,application/json" hidden>
+      <p class="settings-status" id="settings-status" aria-live="polite"></p>
+    </div>
   </section>
 
   <section class="sheet files" aria-labelledby="files-title">
@@ -69,7 +86,11 @@
       <input type="password" id="password" autocomplete="off">
     </label>
     <ol class="results" id="results" aria-live="polite"></ol>
-    <button type="button" class="link" id="clear" hidden>Clear the list</button>
+    <div class="list-actions">
+      <button type="button" class="zip" id="zip" hidden>Download all as ZIP</button>
+      <button type="button" class="link" id="clear" hidden>Clear the list</button>
+    </div>
+    <p class="zip-status" id="zip-status" aria-live="polite"></p>
   </section>
 </main>
 <footer>

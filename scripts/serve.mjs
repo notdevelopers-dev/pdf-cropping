@@ -8,7 +8,8 @@ const dir = path.resolve(import.meta.dirname, "..", process.argv[2] ?? "dist");
 const port = Number(process.env.PORT ?? 8765);
 const TYPES = { ".html": "text/html; charset=utf-8", ".mjs": "text/javascript", ".js": "text/javascript",
   ".css": "text/css", ".wasm": "application/wasm", ".svg": "image/svg+xml", ".woff2": "font/woff2",
-  ".md": "text/markdown; charset=utf-8", "": "text/plain; charset=utf-8" };
+  ".md": "text/markdown; charset=utf-8", ".png": "image/png", ".json": "application/json",
+  ".webmanifest": "application/manifest+json", "": "text/plain; charset=utf-8" };
 
 http.createServer((req, res) => {
   const url = decodeURIComponent(new URL(req.url, "http://x").pathname);

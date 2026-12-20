@@ -58,5 +58,38 @@ export function withPassword(argv, password) {
   return password ? [...argv, `--password=${password}`] : argv;   // "=": пароль може починатися з "-"
 }
 
+// ---------------------------------------------------------------- файл налаштувань
+export const SETTINGS_FORMAT = "pdf-cropping-settings";
+
+/** Налаштування -> текст файлу .json (те саме, що зберігається в браузері, плюс позначка формату). */
+export function exportSettings(settings, customCmd) {
+  return JSON.stringify({
+    format: SETTINGS_FORMAT, version: 1,
+    settings: normalizeSettings(settings),
+    commandLine: typeof customCmd === "string" ? customCmd : null,
+  }, null, 2) + "\n";
+}
+
+/** Текст файлу -> { settings, customCmd }. Кидає Error з повідомленням для користувача. */
+export function importSettings(text) {
+  const notOurs = () => new Error("This file doesn't contain settings saved from this page.");
+  let data;
+  try { data = JSON.parse(text); } catch { throw notOurs(); }
+  if (!data || typeof data !== "object" || data.format !== SETTINGS_FORMAT) throw notOurs();
+  if (data.version !== 1) throw new Error("These settings were saved by a newer version of this page.");
+  const s = data.settings;
+  if (!s || typeof s !== "object" || Array.isArray(s)) throw notOurs();
+  for (const k of SIDES) {
+    if (k in s && !(typeof s[k] === "number" && Number.isFinite(s[k])))
+      throw new Error(`The ${k} margin in this file is not a number.`);
+  }
+  for (const k of ["samePageSize", "uniform", "cropSafe"]) {
+    if (k in s && typeof s[k] !== "boolean") throw new Error(`The setting "${k}" in this file must be true or false.`);
+  }
+  const cmd = data.commandLine ?? null;
+  if (cmd !== null && typeof cmd !== "string") throw new Error("The command-line options in this file must be text.");
+  return { settings: normalizeSettings(s), customCmd: cmd };
+}
+
 const fmtBytes = (n) => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1048576).toFixed(1)} MB`;
 export { fmtBytes };

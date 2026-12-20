@@ -1,0 +1,17 @@
+{
+  "name": "Crop PDF margins",
+  "short_name": "Crop PDF",
+  "description": "Trim the white space around the pages of a PDF. Runs in your browser; files are never uploaded.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#2e5e4e",
+  "theme_color": "#2e5e4e",
+  "lang": "en",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}

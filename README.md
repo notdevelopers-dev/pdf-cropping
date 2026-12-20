@@ -15,8 +15,16 @@ other pdfCropMargins option except the ones that need Ghostscript or pdftoppm.
 
 ## Using it
 
-Open the published site, drop PDF files on it, download the results. Password-protected
-PDFs ask for the password; it is used for that file only and never stored.
+Open [the site](https://pdf.notdevelopers.dev/), drop PDF files on it, download the results.
+
+- **Show pages** under a result draws each page of the original with the part that is cut off shaded
+  and the new edge dashed.
+- **Download all as ZIP** appears when there are two or more results.
+- Settings are remembered in the browser. *Save settings to a file* and *Load settings from a file*
+  move them between browsers or share them; *Restore default settings* goes back to the original options.
+- Password-protected PDFs ask for the password; it is used for that file only and never stored.
+- After the first visit the page also works offline, and browsers that support it offer to install
+  it as an app. When a new version is published, the page offers to reload once the open tab is idle.
 
 ## Development
 
@@ -30,6 +38,9 @@ npm run serve    # serves dist/ at http://127.0.0.1:8765 (PORT=... to change)
 
 `dist/` is a plain static site and can be hosted anywhere that serves `.wasm` files.
 The site's own code is in `src/web/`, the cropping code in `src/pdfcropmargins/`.
+The build also writes the offline file list and a content hash into `dist/sw.js`, so every
+change to the site becomes a new offline version. After changing `src/web/icon.svg`, run
+`npm run icons` to regenerate the PNG icons.
 
 ### Command line
 
@@ -55,12 +66,12 @@ npm test
 
 | Script | What it checks |
 |---|---|
-| `test:web` | settings and command-line parsing of the website |
+| `test:web` | settings, settings files, command-line parsing and the ZIP writer (checked with Python's `zipfile`) |
 | `test:corpus` | builds the test PDFs into `tests/work/` |
 | `test:unit` | argument parsing, rounding and image filters against Python, value by value |
 | `test:e2e` | 85 option sets × the test PDFs: output files, crop data, warnings and exit codes |
 | `test:restore` | restoring files cropped by the other implementation, both ways |
-| `test:browser` | the built site in Chromium: same bytes as Node, passwords, errors, no network requests |
+| `test:browser` | the built site in Chromium: same bytes as Node, passwords, errors, page previews, ZIP, settings files, offline use and updates, no network requests |
 
 `test:e2e` also takes your own files: put them in `tests/work/corpus/` after `test:corpus`.
 

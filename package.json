@@ -14,6 +14,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "serve": "node scripts/serve.mjs",
+    "icons": "node scripts/make-icons.mjs",
     "test": "npm run test:web && npm run test:corpus && npm run test:unit && npm run test:e2e && npm run test:restore && npm run test:browser",
     "test:web": "node --test tests/web.test.mjs",
     "test:corpus": "python -I tests/make_corpus.py tests/work/corpus && python -I tests/make_edge.py tests/work/corpus tests/work/edge",

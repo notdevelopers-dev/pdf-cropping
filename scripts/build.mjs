@@ -4,6 +4,7 @@
 // тому worker.mjs імпортує mupdf.js за відносним шляхом vendor/mupdf/mupdf.js.
 import fs from "node:fs";
 import path from "node:path";
+import crypto from "node:crypto";
 
 const root = path.resolve(import.meta.dirname, "..");
 const out = path.join(root, process.argv[2] ?? "dist");
@@ -24,6 +25,20 @@ fs.copyFileSync(r("LICENSE"), path.join(out, "LICENSE"));
 fs.copyFileSync(r("THIRD_PARTY_NOTICES.md"), path.join(out, "THIRD_PARTY_NOTICES.md"));
 fs.writeFileSync(path.join(out, ".nojekyll"), "");
 
-const size = (d) => fs.readdirSync(d, { withFileTypes: true, recursive: true })
-  .filter(e => e.isFile()).reduce((n, e) => n + fs.statSync(path.join(e.parentPath, e.name)).size, 0);
-console.log(`built ${path.relative(root, out)}/ (${(size(out) / 1048576).toFixed(1)} MB)`);
+// service worker: список усіх файлів сайту і версія = хеш їхнього вмісту
+const files = fs.readdirSync(out, { withFileTypes: true, recursive: true })
+  .filter(e => e.isFile())
+  .map(e => path.relative(out, path.join(e.parentPath, e.name)).split(path.sep).join("/"))
+  .filter(f => f !== "sw.js" && f !== ".nojekyll")
+  .sort();
+const hash = crypto.createHash("sha256");
+for (const f of files) hash.update(f).update("\0").update(fs.readFileSync(path.join(out, f)));
+const version = hash.digest("hex").slice(0, 16);
+const precache = ["./", ...files.filter(f => f !== "index.html")];
+const swPath = path.join(out, "sw.js");
+fs.writeFileSync(swPath, fs.readFileSync(swPath, "utf8")
+  .replace('"__VERSION__"', JSON.stringify(version))
+  .replace("__FILES__", JSON.stringify(precache, null, 2)));
+
+const size = files.reduce((n, f) => n + fs.statSync(path.join(out, f)).size, 0);
+console.log(`built ${path.relative(root, out)}/ (${(size / 1048576).toFixed(1)} MB, ${files.length} files, version ${version})`);
