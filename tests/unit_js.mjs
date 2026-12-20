@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Перевіряє pyutil/pillow/argparse порту проти еталону з unit_ref.py.
 import fs from "node:fs";
-import { pyRound, pyRoundInt, pyRepr, pyFloat, pyInt } from "../pdfcropmargins/pyutil.mjs";
-import { filter5x5, BLUR, SMOOTH_MORE, thresholdImage, getbbox } from "../pdfcropmargins/pillow.mjs";
-import { parseArgs } from "../pdfcropmargins/argparse.mjs";
+import { pyRound, pyRoundInt, pyRepr, pyFloat, pyInt } from "../src/pdfcropmargins/pyutil.mjs";
+import { filter5x5, BLUR, SMOOTH_MORE, thresholdImage, getbbox } from "../src/pdfcropmargins/pillow.mjs";
+import { parseArgs } from "../src/pdfcropmargins/argparse.mjs";
 const ref = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
 let ok = 0, bad = [];
 const check = (name, cond, info) => { if (cond) ok++; else bad.push(`${name}: ${info}`); };

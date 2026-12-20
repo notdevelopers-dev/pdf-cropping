@@ -1,0 +1,6 @@
+# Еталон для порівняння: оригінальний pdfCropMargins з тими самими версіями, що й на вимірах.
+pdfCropMargins==2.2.1
+PyMuPDF==2.3
+pymupdf4llm==2.3
+pymupdf_layout==2.3
+Pillow==13.0.0

@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="description" content="Trim the white space around the pages of a PDF. Runs in your browser; files are never uploaded.">
+<title>Crop PDF margins</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/archivo-latin-var.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.mjs"></script>
+</head>
+<body>
+<main>
+  <header class="intro">
+    <h1>Crop PDF margins</h1>
+    <p>Trims the white space around every page. Your files are processed in this browser and never uploaded.</p>
+  </header>
+
+  <section class="sheet settings" aria-labelledby="settings-title">
+    <h2 id="settings-title">How much margin to keep</h2>
+    <p class="hint">Share of the existing white space left between the content and the new page edge.</p>
+
+    <div class="diagram">
+      <label class="side side-top"><span>Top</span><input id="m-top" type="number" min="0" max="100" step="1" inputmode="decimal"><span class="unit">%</span></label>
+      <label class="side side-left"><span>Left</span><input id="m-left" type="number" min="0" max="100" step="1" inputmode="decimal"><span class="unit">%</span></label>
+      <svg class="page" viewBox="0 0 210 297" role="img" aria-labelledby="page-desc">
+        <desc id="page-desc">A page with its text block. The dashed line shows where the page will be cut.</desc>
+        <rect class="paper" x="0" y="0" width="210" height="297"/>
+        <path class="trimmed" id="trimmed" fill-rule="evenodd" d=""/>
+        <g class="content">
+          <rect class="heading-line" x="44" y="52" width="86" height="7"/>
+          <g id="text-lines"></g>
+        </g>
+        <rect class="cut" id="cut" x="0" y="0" width="210" height="297"/>
+        <path class="marks" id="marks" d=""/>
+      </svg>
+      <label class="side side-right"><span>Right</span><input id="m-right" type="number" min="0" max="100" step="1" inputmode="decimal"><span class="unit">%</span></label>
+      <label class="side side-bottom"><span>Bottom</span><input id="m-bottom" type="number" min="0" max="100" step="1" inputmode="decimal"><span class="unit">%</span></label>
+    </div>
+
+    <fieldset class="checks">
+      <legend>Across pages</legend>
+      <label><input type="checkbox" id="o-uniform"> Crop every page by the same amount</label>
+      <label><input type="checkbox" id="o-same"> Treat pages of different sizes as one size</label>
+      <label><input type="checkbox" id="o-safe"> Never cut into any page's content</label>
+    </fieldset>
+
+    <details class="advanced" id="advanced">
+      <summary>Command-line options</summary>
+      <p class="hint">Any <a href="https://github.com/abarker/pdfCropMargins">pdfCropMargins</a> options. Editing this line replaces the settings above.</p>
+      <input id="cmd" type="text" spellcheck="false" autocomplete="off" aria-describedby="cmd-status">
+      <p class="cmd-status" id="cmd-status" aria-live="polite"></p>
+      <button type="button" class="link" id="cmd-reset" hidden>Use the settings above</button>
+    </details>
+    <button type="button" class="link" id="defaults">Restore default settings</button>
+  </section>
+
+  <section class="sheet files" aria-labelledby="files-title">
+    <h2 id="files-title">Files</h2>
+    <label class="drop" id="drop">
+      <input type="file" id="file" accept="application/pdf,.pdf" multiple>
+      <span class="drop-main">Drop PDFs here or <span class="pick">choose files</span></span>
+      <span class="drop-sub">Several files at once are fine. Each one is cropped with the settings on this page.</span>
+    </label>
+    <label class="password">PDF password <span class="hint-inline">(only for protected files)</span>
+      <input type="password" id="password" autocomplete="off">
+    </label>
+    <ol class="results" id="results" aria-live="polite"></ol>
+    <button type="button" class="link" id="clear" hidden>Clear the list</button>
+  </section>
+</main>
+<footer>
+  <p>Free software under the <a href="LICENSE">GNU AGPL&nbsp;3.0</a>. <a href="https://github.com/notdevelopers-dev/pdf-cropping">Source code</a> and <a href="THIRD_PARTY_NOTICES.md">third-party notices</a>.
+  Cropping follows <a href="https://github.com/abarker/pdfCropMargins">pdfCropMargins</a> by Allen Barker; PDF rendering by <a href="https://mupdf.com/">MuPDF</a> from Artifex.</p>
+</footer>
+</body>
+</html>

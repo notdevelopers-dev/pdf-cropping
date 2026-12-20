@@ -3,7 +3,7 @@
 // Відновлення порту (JS) для виходів, обрізаних оригіналом (Python), і порівняння з відновленням оригіналом.
 import fs from "node:fs"; import path from "node:path";
 import * as mupdf from "mupdf";
-import { crop } from "../pdfcropmargins/core.mjs";
+import { crop } from "../src/pdfcropmargins/core.mjs";
 const [, , e2e, out] = process.argv;
 for (const c of ["u", "liboptions", "b_all", "p4_a", "noundo", "f_t_a"]) {  // те саме, що CASES у cross_restore.py
   const dir = `${e2e}/ref/${c}`;

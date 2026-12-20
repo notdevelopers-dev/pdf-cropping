@@ -228,7 +228,7 @@ function parsePageRatio(arg) {
   return v;
 }
 
-const UNSUPPORTED = "Ця опція потребує зовнішніх програм (Ghostscript/pdftoppm) і у браузері не підтримується";
+const UNSUPPORTED = "This option needs external programs (Ghostscript or pdftoppm) and is not supported here.";
 
 /** main_pdfCropMargins.process_command_line_arguments (частина, що впливає на результат). */
 function processArgs(args, ctx) {
@@ -251,7 +251,7 @@ function processArgs(args, ctx) {
   else if (!args.fullPageBox.length) args.fullPageBox = ["m", "c"];
   if (args.calcbb !== "m" || args.gsFix) throw new CropExit(1, UNSUPPORTED);
   for (const k of ["gui", "preview", "modifyOriginal", "queryModifyOriginal", "replaceOriginal", "showImages"])
-    if (args[k]) ctx.warn(`Опцію ${k} у браузері проігноровано`);
+    if (args[k]) ctx.warn(`Option ${k} is ignored here.`);
 }
 
 /** main_pdfCropMargins.generate_output_filepath (лише ім'я файлу). */
@@ -493,11 +493,11 @@ function bboxFromImage(im, mediabox) {
  * @param argv    масив опцій як у командному рядку (без імені файлу)
  * @param inName  ім'я вхідного файлу (для імені результату)
  * @returns {{exitCode, output: Uint8Array|null, outputName, cropList, bboxList,
- *            deltaPageNums, cropDataText, warnings, error}}
+ *            deltaPageNums, cropDataText, warnings, error, reason ("password" | null)}}
  */
 export function crop(mupdf, bytes, argv, inName = "input.pdf", { onProgress } = {}) {
   const res = { exitCode: null, output: null, outputName: null, cropList: null, bboxList: null,
-                deltaPageNums: null, cropDataText: null, warnings: [], error: null };
+                deltaPageNums: null, cropDataText: null, warnings: [], error: null, reason: null };
   const ctx = { warn: (m) => res.warnings.push(m), doc: null };
   try {
     const parsed = parseArgs([inName.startsWith("-") ? "./" + inName : inName, ...argv]);
@@ -507,7 +507,7 @@ export function crop(mupdf, bytes, argv, inName = "input.pdf", { onProgress } = 
     res.outputName = outputFileName(args, inName);
     Object.assign(res, processPdf(mupdf, bytes, args, ctx, onProgress));
   } catch (e) {
-    if (e instanceof CropExit) { res.exitCode = e.exitCode; res.error = e.exitCode ? e.message : null; }
+    if (e instanceof CropExit) { res.exitCode = e.exitCode; res.error = e.exitCode ? e.message : null; res.reason = e.reason ?? null; }
     else if (e instanceof ArgError) { res.exitCode = 2; res.error = e.message; }
     else { res.exitCode = "exception"; res.error = e instanceof PyError ? e.message : String(e && e.stack || e); }
   } finally {
@@ -525,9 +525,9 @@ function processPdf(mupdf, bytes, args, ctx, onProgress) {
   ctx.doc = doc;
   if (doc.needsPassword()) {
     const code = doc.authenticatePassword(args.password ?? "");
-    if (!code) throw new CropExit(1, args.password != null
+    if (!code) throw Object.assign(new CropExit(1, args.password != null
       ? "The document was not correctly decrypted using the password passed in."
-      : "The document is encrypted and the empty password does not work.");
+      : "The document is encrypted and the empty password does not work."), { reason: "password" });
   }
   const n = doc.countPages();
   const pages = [...Array(n).keys()].map(i => doc.findPage(i));

@@ -1,0 +1,31 @@
+{
+  "name": "pdf-cropping",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Crop PDF margins in the browser: a bit-exact JavaScript port of pdfCropMargins on MuPDF (WebAssembly)",
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "pdf-crop": "bin/cli.mjs"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "serve": "node scripts/serve.mjs",
+    "test": "npm run test:web && npm run test:corpus && npm run test:unit && npm run test:e2e && npm run test:restore && npm run test:browser",
+    "test:web": "node --test tests/web.test.mjs",
+    "test:corpus": "python -I tests/make_corpus.py tests/work/corpus && python -I tests/make_edge.py tests/work/corpus tests/work/edge",
+    "test:unit": "python -I tests/unit_ref.py > tests/work/unit_ref.json && node tests/unit_js.mjs tests/work/unit_ref.json",
+    "test:e2e": "python -I tests/run_ref.py tests/work/corpus tests/work/edge --out tests/work/e2e && node tests/run_js.mjs tests/work/corpus tests/work/edge --out tests/work/e2e && python -I tests/compare.py tests/work/e2e --render",
+    "test:restore": "python -I tests/cross_restore.py tests/work/e2e tests/work/restore && node tests/cross_restore.mjs tests/work/e2e tests/work/restore && python -I tests/cross_restore.py --check-js tests/work/restore",
+    "test:browser": "npm run build && node --test tests/browser.test.mjs"
+  },
+  "dependencies": {
+    "mupdf": "1.28.6"
+  },
+  "devDependencies": {
+    "playwright": "1.63.0"
+  }
+}

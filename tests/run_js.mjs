@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import * as mupdf from "mupdf";
-import { crop } from "../pdfcropmargins/core.mjs";
+import { crop } from "../src/pdfcropmargins/core.mjs";
 
 const argv = process.argv.slice(2);
 const out = path.resolve(argv[argv.indexOf("--out") + 1]);

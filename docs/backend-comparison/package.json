@@ -1,0 +1,16 @@
+{
+  "name": "pdf-cropping-backend-comparison",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "compare": "node compare.mjs ./pdfs"
+  },
+  "dependencies": {
+    "mupdf": "1.28.6",
+    "pdfjs-dist": "6.5.438",
+    "pdf-lib": "1.17.1",
+    "@napi-rs/canvas": "1.2.1"
+  },
+  "license": "AGPL-3.0-or-later",
+  "description": "Research only: compares mupdf.js with pdf.js + pdf-lib on a simplified port (see ../static-site-research.md)"
+}

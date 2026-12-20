@@ -1,0 +1,4 @@
+node_modules/
+pdfs/
+.venv/
+__pycache__/

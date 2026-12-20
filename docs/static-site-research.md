@@ -145,7 +145,7 @@
 
 ## 5. Висновок і рекомендація
 
-**Переносити можна, і варто.** Рекомендую **варіант A: mupdf.js у Web Worker + повний порт pdfCropMargins**, який уже лежить у `docs/static-site-prototype/`:
+**Переносити можна, і варто.** Рекомендую **варіант A: mupdf.js у Web Worker + повний порт pdfCropMargins**, який тепер і є цим репозиторієм (код у `src/`, див. додаток):
 
 - результат побітово тотожний контейнеру з будь-якими опціями командного рядка (розділ 6);
 - швидко (~2 мс на сторінку в браузері, на рівні Python у контейнері);
@@ -160,23 +160,23 @@ Pyodide (C) не має сенсу: PyMuPDF для нього немає, а в�
 
 1. Виправити регістр у `crop.sh`/`crop_lib.py` і закріпити версії в `Dockerfile` (`pdfCropMargins==2.2.1`, а також конкретний `python:3.12.x-slim`, бо від патч-версії Python залежить розбір деяких опцій, див. розділ 6) — незалежно від сайту.
 2. Вирішити питання ліцензії (AGPL для сайту чи clean-room на MIT).
-3. Довести сайт до продукту: вибір теки, ZIP на виході, попередній перегляд рамки, обмеження розміру файлу, віддача `.wasm.br`.
+3. ~~Довести сайт до продукту~~ — зроблено: англомовний інтерфейс з простими налаштуваннями полів і полем для опцій командного рядка, паролі, обмеження розміру файлу (1 ГіБ), CI з усіма тестами й розгортання на GitHub Pages. Не зроблено (свідомо): попередній перегляд рамки, ZIP на виході, вибір теки, офлайн-режим (PWA). Чи віддає GitHub Pages `.wasm` стисненим, ще треба перевірити на живому сайті.
 4. Прогнати стенд на більшому реальному наборі PDF із `/mnt/shared/pdfs` (`npm test` з корпусом із цих файлів).
 
 ---
 
 ## 6. Повний порт: як перевірено точність
 
-Порт (`docs/static-site-prototype/pdfcropmargins/`) повторює pdfCropMargins 2.2.1 рядок у рядок, разом з його особливостями й помилками, бо інакше результат не збігся б до біта:
+Порт (`src/pdfcropmargins/`) повторює pdfCropMargins 2.2.1 рядок у рядок, разом з його особливостями й помилками, бо інакше результат не збігся б до біта:
 
 | Модуль | Що відтворює |
 |---|---|
 | `core.mjs` | `process_command_line_arguments`, `process_pdf_file`, `calculate_crop_list` (усі опції: `-p/-p4/-a/-a4/-ap/-ap4/-pt`, `-u/-u4/-m/-m4/-mp`, `-s/-s4/-ms/-ssp`, `-e`, `-g`, `-t/-nb/-ns`, `-b/-f`, `-cs/-csm4`, `-khc/-kvc`, `-spr/-prw`, `-ct/-ch/-cv/-cst`, `-r`, `-A`, `-pc`, `-wcdf`, `-pw`, імена вихідних файлів), а також поведінку PyMuPDF: `JM_mediabox`, `JM_cropbox`, `_set_pagebox`, `set_metadata`, XML-метадані відновлення, `Rect.intersect` |
-| `argparse.mjs` + `argspec.mjs` | Розбір командного рядка як в `argparse` CPython (групування `-su`, `-p5`, `--opt=value`, `--`, від'ємні числа, ті самі коди виходу); специфікацію опцій знято з самого pdfCropMargins (`dump_argspec.py`) |
+| `argparse.mjs` + `argspec.mjs` | Розбір командного рядка як в `argparse` CPython (групування `-su`, `-p5`, `--opt=value`, `--`, від'ємні числа, ті самі коди виходу); специфікацію опцій знято з самого pdfCropMargins (`scripts/dump_argspec.py`) |
 | `pillow.mjs` | `ImageFilter.BLUR` / `SMOOTH_MORE` (Filter5x5 з float32-арифметикою Pillow 13), `point`, `getbbox` |
 | `pyutil.mjs` | `round()` (банківське округлення по точному двійковому значенню), `repr(float)`, `float()`/`int()` з рядка (підкреслення, Unicode-цифри, `inf`/`nan`), `min`/`max`, порівняння кортежів |
 
-**Тестовий стенд** (`harness/`) запускає оригінал і порт на тих самих файлах і опціях і порівнює:
+**Тестовий стенд** (`tests/`) запускає оригінал і порт на тих самих файлах і опціях і порівнює:
 
 - **корпус**: 14 синтетичних PDF на кожну гілку коду (повороти, ненульовий і успадкований `MediaBox`, `CropBox` поза `MediaBox`, Trim/Art/Bleed, скан із шумом, темний фон, анотації, шифрування з owner- і user-паролем, Unicode-метадані, вже обрізані цією програмою версій ≥ 2.0 і < 2.0), 6 зламаних (обрізаний файл, «не PDF», пошкоджені дані відновлення, вироджені `MediaBox`) і 2 реальні документи користувача (у репозиторій не додано);
 - **85 наборів опцій**, включно з помилковими (`-p abc`, `-g 5-3`, `-spr 1:0`, NaN, нескінченності, `--`, невідомі опції);
@@ -203,26 +203,26 @@ Pyodide (C) не має сенсу: PyMuPDF для нього немає, а в�
 
 ## Додаток: як відтворити
 
-Прототип лежить у `docs/static-site-prototype/` (докладніше — `README.md` там):
+Код лежить у корені репозиторію (докладніше — кореневий `README.md`, англійською):
 
-| Файл | Що робить |
+| Шлях | Що там |
 |---|---|
-| `pdfcropmargins/` | Повний порт (розділ 6) |
-| `site/` | Статичний сайт: `index.html` (сувора CSP), `app.mjs` (поле опцій, завантаження), `worker.mjs` (mupdf.js + порт) |
-| `cli.mjs` | Той самий порт з командного рядка: `node cli.mjs файл.pdf -u -p 10` |
-| `harness/` | Тестовий стенд: корпус, набори опцій (`cases.json`), прогін оригіналу й порту, порівняння, модульні тести, перехресне відновлення |
-| `THIRD_PARTY_NOTICES.md` | Перелік сторонніх компонентів і файлів під GPL-3.0 (ліцензія проєкту — кореневий `LICENSE`, AGPL-3.0) |
-| `cropcore.mjs`, `backend_*.mjs`, `compare.mjs`, `gen_test_pdfs.py`, `reference_pdfcropmargins.py` | Перший прототип: порівняння бекендів mupdf.js і pdf.js+pdf-lib (таблиця нижче) |
+| `src/pdfcropmargins/` | Повний порт (розділ 6) |
+| `src/web/` | Статичний сайт: `index.html` (сувора CSP), `app.mjs` (налаштування, черга файлів), `options.mjs` (опції → аргументи), `worker.mjs` (mupdf.js + порт), `style.css` |
+| `bin/cli.mjs` | Той самий порт з командного рядка: `node bin/cli.mjs файл.pdf -u -p 10` |
+| `scripts/` | `build.mjs` (збирає сайт у `dist/`), `serve.mjs` (локальний статичний сервер), `dump_argspec.py` |
+| `tests/` | Тестовий стенд: корпус, набори опцій (`cases.json`), прогін оригіналу й порту, порівняння, модульні тести, перехресне відновлення, тести сайту в Chromium |
+| `.github/workflows/ci.yml` | Усі тести на кожен push і PR; з `main` — публікація `dist/` на GitHub Pages |
+| `THIRD_PARTY_NOTICES.md` | Перелік сторонніх компонентів і файлів під GPL-3.0 (ліцензія проєкту — `LICENSE`, AGPL-3.0) |
+| `docs/backend-comparison/` | Перший прототип: порівняння бекендів mupdf.js і pdf.js+pdf-lib (таблиця нижче) |
 
 ```bash
-cd docs/static-site-prototype
-npm install
-python3.12 -m venv .venv && .venv/bin/pip install pdfCropMargins==2.2.1 pymupdf==2.3 pillow==13.0.0
+npm ci
+python3.12 -m venv .venv && .venv/bin/pip install -r tests/requirements.txt
 export PATH="$PWD/.venv/bin:$PATH"
-npm run corpus             # синтетичний корпус у work/
-npm test                   # модульні + наскрізні тести, порівняння з оригіналом
-npm run prepare-site       # mupdf.js і порт у site/
-npm run serve              # відкрити http://localhost:8765
+npx playwright install chromium   # один раз, для тесту сайту
+npm test                          # усі тести, порівняння з оригіналом
+npm run build && npm run serve    # відкрити http://127.0.0.1:8765
 ```
 
 Версії: pdfCropMargins 2.2.1, PyMuPDF 2.3 / MuPDF 1.28.7, Pillow 13.0.0, Python 3.12.13 і 3.13.18, mupdf.js 1.28.6 (MuPDF 1.28.6 — на результат різниця в патч-версії не вплинула), pdfjs-dist 6.5.438, pdf-lib 1.17.1, Node 22, headless Chromium (Playwright). Виміри зроблено в хмарному контейнері; на звичайному ноутбуці цифри будуть того ж порядку, але не тотожні.
