@@ -1,0 +1,24 @@
+<!DOCTYPE html><html lang="uk"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Обрізання полів PDF (статичний сайт)</title>
+<style>body{font:15px/1.4 system-ui,sans-serif;max-width:52rem;margin:2rem auto;padding:0 1rem}
+input[type=text]{width:100%;font:14px ui-monospace,monospace;padding:.3rem}pre{background:#f4f4f4;padding:.5rem;white-space:pre-wrap}
+footer{margin-top:2rem;font-size:13px;color:#555}</style>
+<h1>Обрізання полів PDF</h1>
+<p>Усе виконується у вашому браузері: файли нікуди не надсилаються.</p>
+<label>Опції (як у pdfCropMargins / <code>src/liboptions.py</code>):<br>
+<input type="text" id="opts" value="-v -s -u -cs -p4 30 3 30 3 -x 72 -y 72" spellcheck="false"></label>
+<p><input type="file" id="f" accept="application/pdf,.pdf" multiple>
+<label><input type="checkbox" id="auto" checked> завантажувати одразу</label></p>
+<div id="status"></div>
+<pre id="log"></pre>
+<div id="out"></div>
+<footer>
+Порт <a href="https://github.com/abarker/pdfCropMargins">pdfCropMargins</a> (GPL-3.0) на
+<a href="https://mupdf.com/">MuPDF</a> (mupdf.js, AGPL-3.0). Ця сторінка поширюється за
+<a href="LICENSE">AGPL-3.0-or-later</a>; повний вихідний код — це файли цього сайту без мініфікації
+(<a href="pdfcropmargins/core.mjs">pdfcropmargins/</a>, <a href="app.mjs">app.mjs</a>, <a href="worker.mjs">worker.mjs</a>)
+і <a href="THIRD_PARTY_NOTICES.md">сторонні компоненти</a> з посиланнями на їхній код.
+</footer>
+<script type="module" src="app.mjs"></script>
