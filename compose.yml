@@ -1,0 +1,8 @@
+services:
+  cropper:
+    build: .
+    volumes:
+      - ./src:/work:ro
+      - /mnt/shared/pdfs:/data
+    working_dir: /work
+    command: ["python", "crop_lib.py"]
