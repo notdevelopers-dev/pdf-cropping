@@ -10,19 +10,28 @@ With the same options it produces the same output, byte for byte, as the origina
 
 The default settings match the original container: `-s -u -cs -p4 30 3 30 3`, that is, keep 30% of the
 left and right margins and 3% of the top and bottom ones, crop all pages to the same box and make
-them the same size. The settings panel changes these values; *Command-line options* accepts any
-other pdfCropMargins option except the ones that need Ghostscript or pdftoppm.
+them the same size. The settings panel covers the other options that change the result, and
+*Command line* accepts any pdfCropMargins option except the ones that need Ghostscript or pdftoppm.
 
 ## Using it
 
-Open [the site](https://pdf.notdevelopers.dev/), drop PDF files on it, download the results.
+Open [the site](https://pdf.notdevelopers.dev/) and drop PDF files on it, or use **Add PDFs**.
+Each file is cropped as soon as it is added.
 
-- **Show pages** under a result draws each page of the original with the part that is cut off shaded
-  and the new edge dashed.
-- **Download all as ZIP** appears when there are two or more results.
-- Settings are remembered in the browser. *Save settings to a file* and *Load settings from a file*
-  move them between browsers or share them; *Restore default settings* goes back to the original options.
-- Password-protected PDFs ask for the password; it is used for that file only and never stored.
+- **Settings** (left panel) are the pdfCropMargins options with plain names: the share of each margin
+  to keep, extra trimming and edges to ignore in points, cropping all pages alike, odd and even pages
+  separately, centering, which pages to crop, a fixed page shape, how white is detected (threshold,
+  resolution, smoothing for scans), undoing an earlier crop, and keeping undo information.
+  Every setting explains itself on hover or with its **?** button. **Presets** set common combinations.
+  *Command line* shows the matching pdfCropMargins options and accepts any other option, except
+  the ones that need Ghostscript or pdftoppm.
+- Settings are remembered in the browser; **Save to file** and **Load from file** move them
+  between browsers or share them, and **Restore defaults** goes back to the original options.
+- Each file in the list has **Show pages** (every page of the original with the part that is cut off
+  shaded and the new edge dashed, with the page size before and after), **Download**, **Crop again**
+  and **Remove**. When the settings change, older results are marked, and **Crop all again** applies the
+  new settings to every file. **Download all as ZIP** saves every result at once.
+- Password-protected PDFs use the password field above the list; it is used for that file only and never stored.
 - After the first visit the page also works offline, and browsers that support it offer to install
   it as an app. When a new version is published, the page offers to reload once the open tab is idle.
 
@@ -66,12 +75,12 @@ npm test
 
 | Script | What it checks |
 |---|---|
-| `test:web` | settings, settings files, command-line parsing and the ZIP writer (checked with Python's `zipfile`) |
+| `test:web` | every setting and the option it produces, presets, settings files, command-line parsing and the ZIP writer (checked with Python's `zipfile`) |
 | `test:corpus` | builds the test PDFs into `tests/work/` |
 | `test:unit` | argument parsing, rounding and image filters against Python, value by value |
-| `test:e2e` | 85 option sets × the test PDFs: output files, crop data, warnings and exit codes |
+| `test:e2e` | 93 option sets × the test PDFs, including the presets and setting combinations of the website (`tests/ui_cases.mjs`): output files, crop data, warnings and exit codes |
 | `test:restore` | restoring files cropped by the other implementation, both ways |
-| `test:browser` | the built site in Chromium: same bytes as Node, passwords, errors, page previews, ZIP, settings files, offline use and updates, no network requests |
+| `test:browser` | the built site in Chromium: same bytes as Node, passwords, errors, presets, explanations, extra settings, cropping again, page previews, ZIP, settings files, offline use and updates, no network requests |
 
 `test:e2e` also takes your own files: put them in `tests/work/corpus/` after `test:corpus`.
 
@@ -84,7 +93,7 @@ set Source to **GitHub Actions** once.
 ## Accuracy
 
 Against pdfCropMargins 2.2.1 on Python 3.12.13 (the version in the original image):
-1870 of 1870 end-to-end cases are identical, 30,915 of 30,915 unit values,
+all end-to-end cases are identical (1860 on the test PDFs, plus the cases on real documents), 30,915 of 30,915 unit values,
 and 114 of 114 cross-restore checks. Details and the research behind the port are in
 [docs/static-site-research.md](docs/static-site-research.md) (Ukrainian).
 

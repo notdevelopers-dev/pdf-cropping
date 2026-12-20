@@ -3,8 +3,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { DEFAULTS, normalizeSettings, buildArgs, splitArgs, formatArgs, withPassword,
+import fs from "node:fs";
+import { DEFAULTS, PRESETS, matchPreset, normalizeSettings, validateSettings, buildArgs, splitArgs, formatArgs, withPassword,
          exportSettings, importSettings } from "../src/web/options.mjs";
+import { uiCases } from "./ui_cases.mjs";
 import { crc32, makeZip, uniqueNames } from "../src/web/zip.mjs";
 import { parseArgs } from "../src/pdfcropmargins/argparse.mjs";
 
@@ -103,4 +105,67 @@ print(json.dumps([[i.filename, i.compress_type, list(i.date_time), z.read(i).hex
     ["Звіт ü.txt", 0, [2026, 12, 20, 14, 30, 58], Buffer.from(files[2][1]).toString("hex")],
     ["empty.txt", 0, [2026, 12, 20, 14, 30, 58], ""],
   ]);
+});
+
+test("every extra setting becomes the pdfCropMargins option it describes", () => {
+  const p = (s) => parseArgs(["f.pdf", ...buildArgs({ ...DEFAULTS, ...s })]).args;
+  assert.equal(p({ percentText: true }).percentText, true);
+  assert.deepEqual(p({ offsetLeft: 1, offsetTop: 2, offsetRight: 3, offsetBottom: 4 }).absoluteOffset4, [1, 4, 3, 2]);
+  assert.deepEqual(p({ preCropLeft: 5, preCropTop: 6, preCropRight: 7, preCropBottom: 8 }).absolutePreCrop4, [5, 8, 7, 6]);
+  assert.equal(p({ evenOdd: true }).evenodd, true);
+  assert.deepEqual(p({ ignorePages: 2 }).uniformOrderStat, [2]);
+  assert.deepEqual(p({ ignorePages: 2, uniform: false }).uniformOrderStat, []);      // без -u не має сенсу (і -m вмикає -u)
+  assert.equal(p({ keepHorizCenter: true }).keepHorizCenter, true);
+  assert.equal(p({ keepVertCenter: true }).keepVertCenter, true);
+  assert.equal(p({ centerText: "both" }).centerText, true);
+  assert.equal(p({ centerText: "horizontal" }).centerTextHoriz, true);
+  assert.equal(p({ centerText: "vertical" }).centerTextVert, true);
+  assert.equal(p({ pages: " 1-3, 7 " }).pages, "1-3,7");
+  assert.equal(p({ pageRatio: "3 : 4" }).setPageRatios, "3:4");
+  assert.deepEqual(p({ threshold: -100 }).threshold, [-100]);
+  assert.equal(p({ resolution: 150 }).resX, 150);
+  assert.equal(p({ resolution: 150 }).resY, 150);
+  assert.equal(p({ blurs: 2 }).numBlurs, 2);
+  assert.equal(p({ smooths: 3 }).numSmooths, 3);
+  assert.equal(p({ saveUndo: false }).noundosave, true);
+  assert.equal(p({ mode: "restore" }).restore, true);
+  assert.deepEqual(buildArgs({ ...DEFAULTS, mode: "restore", evenOdd: true }), ["-r"]);
+  // значення за замовчуванням нічого не додають
+  assert.deepEqual(buildArgs(DEFAULTS), ["-s", "-u", "-cs", "-p4", "30", "3", "30", "3"]);
+});
+
+test("UI cases in tests/cases.json match the settings they come from", () => {
+  const { cases } = JSON.parse(fs.readFileSync(new URL("./cases.json", import.meta.url), "utf8"));
+  const expected = uiCases();
+  for (const [k, argv] of Object.entries(expected)) assert.deepEqual(cases[k], argv, `${k}: run node tests/ui_cases.mjs --write`);
+});
+
+test("presets are recognised, and any change leaves them", () => {
+  for (const name of Object.keys(PRESETS)) assert.equal(matchPreset(PRESETS[name]), name);
+  assert.equal(matchPreset({ ...DEFAULTS, left: 29 }), null);
+  assert.ok(buildArgs(PRESETS.book).includes("-e"));
+  assert.deepEqual(buildArgs(PRESETS.ereader).slice(-2), ["-spr", "3:4"]);
+});
+
+test("page lists and page shapes are checked before cropping", () => {
+  const err = (s) => validateSettings({ ...DEFAULTS, ...s });
+  assert.deepEqual(err({}), {});
+  assert.deepEqual(err({ pages: "1-3, 7", pageRatio: "3:4" }), {});
+  assert.deepEqual(err({ pageRatio: "0.75" }), {});
+  assert.ok(err({ pages: "1-3,x" }).pages);
+  assert.ok(err({ pages: "-3" }).pages);
+  assert.ok(err({ pageRatio: "3:0" }).pageRatio);
+  assert.ok(err({ pageRatio: "abc" }).pageRatio);
+  assert.ok(err({ pageRatio: "-1.5" }).pageRatio);
+});
+
+test("settings file: new settings are checked by type too", () => {
+  const file = (settings) => JSON.stringify({ format: "pdf-cropping-settings", version: 1, settings });
+  assert.equal(importSettings(file({ centerText: "both", pages: "2-5" })).settings.centerText, "both");
+  assert.throws(() => importSettings(file({ centerText: "diagonal" })), /must be one of: off, both, horizontal, vertical/);
+  assert.throws(() => importSettings(file({ pages: 5 })), /"pages".*must be text/);
+  assert.throws(() => importSettings(file({ threshold: "191" })), /"threshold".*not a number/);
+  // файл зі старої версії сторінки (лише поля й три прапорці) читається, решта — за замовчуванням
+  const old = importSettings(file({ left: 10, top: 1, right: 10, bottom: 1, samePageSize: true, uniform: false, cropSafe: true }));
+  assert.deepEqual(old.settings, { ...DEFAULTS, left: 10, top: 1, right: 10, bottom: 1, uniform: false });
 });

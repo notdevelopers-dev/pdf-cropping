@@ -53,7 +53,7 @@ function previewJob({ id, input, output, password, from, count, size }) {
                                          mupdf.Matrix.concat(a.getTransform(), scale));
         const pix = a.toPixmap(scale, mupdf.ColorSpace.DeviceRGB, false, true);
         const png = pix.asPNG().slice();
-        pages.push({ index: i, png, image: [pix.getX(), pix.getY(), pix.getWidth(), pix.getHeight()], cut });
+        pages.push({ index: i, png, image: [pix.getX(), pix.getY(), pix.getWidth(), pix.getHeight()], cut, scale: s });
         transfer.push(png.buffer);
         pix.destroy();
       } finally { a.destroy(); b.destroy(); }

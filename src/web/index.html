@@ -16,83 +16,250 @@
 <script type="module" src="app.mjs"></script>
 </head>
 <body>
-<main>
-  <header class="intro">
+<header class="topbar">
+  <div class="brand">
+    <img src="icon.svg" alt="" width="28" height="28">
     <h1>Crop PDF margins</h1>
-    <p>Trims the white space around every page. Your files are processed in this browser and never uploaded.</p>
-    <p class="offline" id="offline" hidden>Saved in this browser, so it also works offline.</p>
-    <div class="update" id="update" role="status" hidden>
-      <span id="update-text">A new version of this page is ready.</span>
-      <button type="button" id="update-reload">Reload</button>
+    <p class="tagline">Runs in your browser. Files are never uploaded.</p>
+  </div>
+  <div class="topbar-end">
+    <span class="chip" id="offline" hidden>Works offline</span>
+    <a href="https://github.com/notdevelopers-dev/pdf-cropping">Source code</a>
+  </div>
+</header>
+<div class="update" id="update" role="status" hidden>
+  <span id="update-text">A new version of this page is ready.</span>
+  <button type="button" id="update-reload">Reload</button>
+</div>
+
+<div class="app">
+  <aside class="panel" id="settings" aria-labelledby="settings-title">
+    <div class="panel-head">
+      <h2 id="settings-title">Settings</h2>
+      <div class="presets" role="group" aria-label="Presets">
+        <span class="field">
+          <button type="button" data-preset="default" aria-describedby="tip-p-default">Default</button>
+          <span class="tip" role="tooltip" id="tip-p-default">Keeps 30% of the left and right margins and 3% of the top and bottom, the same for all pages.</span>
+        </span>
+        <span class="field">
+          <button type="button" data-preset="tight" aria-describedby="tip-p-tight">No margin</button>
+          <span class="tip" role="tooltip" id="tip-p-tight">Cuts right up to the content on every side.</span>
+        </span>
+        <span class="field">
+          <button type="button" data-preset="book" aria-describedby="tip-p-book">Book pages</button>
+          <span class="tip" role="tooltip" id="tip-p-book">Default margins, with odd and even pages cropped separately for books with different inner and outer margins.</span>
+        </span>
+        <span class="field">
+          <button type="button" data-preset="ereader" aria-describedby="tip-p-ereader">E-reader 3:4</button>
+          <span class="tip" role="tooltip" id="tip-p-ereader">Small side margins, and every page made 3:4 so it fills an e-reader or tablet screen.</span>
+        </span>
+      </div>
     </div>
-  </header>
 
-  <section class="sheet settings" aria-labelledby="settings-title">
-    <h2 id="settings-title">How much margin to keep</h2>
-    <p class="hint">Share of the existing white space left between the content and the new page edge.</p>
+    <section class="group" aria-labelledby="g-margins">
+      <h3 id="g-margins">Margins to keep</h3>
 
-    <div class="diagram">
-      <label class="side side-top"><span>Top</span><input id="m-top" type="number" min="0" max="100" step="1" inputmode="decimal"><span class="unit">%</span></label>
-      <label class="side side-left"><span>Left</span><input id="m-left" type="number" min="0" max="100" step="1" inputmode="decimal"><span class="unit">%</span></label>
-      <svg class="page" viewBox="0 0 210 297" role="img" aria-labelledby="page-desc">
-        <desc id="page-desc">A page with its text block. The dashed line shows where the page will be cut.</desc>
-        <rect class="paper" x="0" y="0" width="210" height="297"/>
-        <path class="trimmed" id="trimmed" fill-rule="evenodd" d=""/>
-        <g class="content">
-          <rect class="heading-line" x="44" y="52" width="86" height="7"/>
-          <g id="text-lines"></g>
-        </g>
-        <rect class="cut" id="cut" x="0" y="0" width="210" height="297"/>
-        <path class="marks" id="marks" d=""/>
-      </svg>
-      <label class="side side-right"><span>Right</span><input id="m-right" type="number" min="0" max="100" step="1" inputmode="decimal"><span class="unit">%</span></label>
-      <label class="side side-bottom"><span>Bottom</span><input id="m-bottom" type="number" min="0" max="100" step="1" inputmode="decimal"><span class="unit">%</span></label>
-    </div>
+      <div class="field">
+        <div class="segmented" role="radiogroup" aria-label="Percentages are of" aria-describedby="tip-pt">
+          <label><input type="radio" name="percentText" id="o-pt-margin" value="false" data-key="percentText"> Of the current margin</label>
+          <label><input type="radio" name="percentText" id="o-pt-content" value="true" data-key="percentText"> Of the content size</label>
+        </div>
+        <span class="tip" role="tooltip" id="tip-pt">Of the current margin: 0% cuts right up to the content, 100% keeps the page as it is. Of the content size: each margin becomes this percent of the content's width (left and right) or height (top and bottom).</span>
+      </div>
 
-    <fieldset class="checks">
-      <legend>Across pages</legend>
-      <label><input type="checkbox" id="o-uniform"> Crop every page by the same amount</label>
-      <label><input type="checkbox" id="o-same"> Treat pages of different sizes as one size</label>
-      <label><input type="checkbox" id="o-safe"> Never cut into any page's content</label>
-    </fieldset>
+      <div class="field diagram-field">
+        <div class="diagram">
+          <label class="side side-top"><span>Top</span><input id="m-top" data-key="top" type="number" min="0" max="100" step="1" inputmode="decimal" aria-describedby="tip-sides"></label>
+          <label class="side side-left"><span>Left</span><input id="m-left" data-key="left" type="number" min="0" max="100" step="1" inputmode="decimal" aria-describedby="tip-sides"></label>
+          <svg class="page" viewBox="0 0 210 297" role="img" aria-labelledby="page-desc">
+            <desc id="page-desc">A page with its text block. The dashed line shows where the page will be cut.</desc>
+            <rect class="paper" x="0" y="0" width="210" height="297"/>
+            <path class="trimmed" id="trimmed" fill-rule="evenodd" d=""/>
+            <g class="content">
+              <rect class="heading-line" x="44" y="52" width="86" height="7"/>
+              <g id="text-lines"></g>
+            </g>
+            <rect class="cut-under" id="cut-under" x="0" y="0" width="210" height="297"/>
+            <rect class="cut" id="cut" x="0" y="0" width="210" height="297"/>
+            <path class="marks" id="marks" d=""/>
+          </svg>
+          <label class="side side-right"><span>Right</span><input id="m-right" data-key="right" type="number" min="0" max="100" step="1" inputmode="decimal" aria-describedby="tip-sides"></label>
+          <label class="side side-bottom"><span>Bottom</span><input id="m-bottom" data-key="bottom" type="number" min="0" max="100" step="1" inputmode="decimal" aria-describedby="tip-sides"></label>
+        </div>
+        <span class="tip" role="tooltip" id="tip-sides">Percent for each side, 0 to 100. The drawing shows the effect on a typical page; Show pages under a cropped file shows the real result.</span>
+      </div>
 
-    <details class="advanced" id="advanced">
-      <summary>Command-line options</summary>
-      <p class="hint">Any <a href="https://github.com/abarker/pdfCropMargins">pdfCropMargins</a> options. Editing this line replaces the settings above.</p>
-      <input id="cmd" type="text" spellcheck="false" autocomplete="off" aria-describedby="cmd-status">
-      <p class="cmd-status" id="cmd-status" aria-live="polite"></p>
-      <button type="button" class="link" id="cmd-reset" hidden>Use the settings above</button>
+      <div class="field quad">
+        <span class="field-label" id="lbl-offset">Then trim more, pt</span>
+        <div class="quad-inputs" role="group" aria-labelledby="lbl-offset" aria-describedby="tip-offset">
+          <label><span>Left</span><input id="a-left" data-key="offsetLeft" type="number" step="1" inputmode="decimal"></label>
+          <label><span>Top</span><input id="a-top" data-key="offsetTop" type="number" step="1" inputmode="decimal"></label>
+          <label><span>Right</span><input id="a-right" data-key="offsetRight" type="number" step="1" inputmode="decimal"></label>
+          <label><span>Bottom</span><input id="a-bottom" data-key="offsetBottom" type="number" step="1" inputmode="decimal"></label>
+        </div>
+        <span class="tip" role="tooltip" id="tip-offset">After the percentages, trim this many more points from each side. Negative numbers add space instead. 72 pt = 1 inch = 25.4 mm.</span>
+      </div>
+
+      <div class="field quad">
+        <span class="field-label" id="lbl-precrop">Ignore near the edges, pt</span>
+        <div class="quad-inputs" role="group" aria-labelledby="lbl-precrop" aria-describedby="tip-precrop">
+          <label><span>Left</span><input id="ap-left" data-key="preCropLeft" type="number" min="0" step="1" inputmode="decimal"></label>
+          <label><span>Top</span><input id="ap-top" data-key="preCropTop" type="number" min="0" step="1" inputmode="decimal"></label>
+          <label><span>Right</span><input id="ap-right" data-key="preCropRight" type="number" min="0" step="1" inputmode="decimal"></label>
+          <label><span>Bottom</span><input id="ap-bottom" data-key="preCropBottom" type="number" min="0" step="1" inputmode="decimal"></label>
+        </div>
+        <span class="tip" role="tooltip" id="tip-precrop">Cuts this much off each edge before looking for content. Use it to drop page numbers, running headers or scanner borders that sit near the edge.</span>
+      </div>
+    </section>
+
+    <details class="group" open>
+      <summary>Across pages</summary>
+      <div class="field">
+        <label class="check"><input type="checkbox" id="o-uniform" data-key="uniform" aria-describedby="tip-uniform"> Crop every page by the same amount</label>
+        <span class="tip" role="tooltip" id="tip-uniform">Uses the smallest crop found on any page for all pages, so pages that were the same size stay the same size.</span>
+      </div>
+      <div class="field row nested">
+        <label for="o-ignore">Pages to leave out of that</label>
+        <input id="o-ignore" data-key="ignorePages" type="number" min="0" step="1" inputmode="numeric" aria-describedby="tip-ignore">
+        <span class="tip" role="tooltip" id="tip-ignore">When cropping every page by the same amount, ignore this many pages with the most content near each edge, such as a cover, a page with a stamp or notes in the margin. 0 uses every page.</span>
+      </div>
+      <div class="field">
+        <label class="check"><input type="checkbox" id="o-same" data-key="samePageSize" aria-describedby="tip-same"> Treat pages of different sizes as one size</label>
+        <span class="tip" role="tooltip" id="tip-same">Before cropping, every page is enlarged to the size of the largest page, so all pages end up the same size.</span>
+      </div>
+      <div class="field">
+        <label class="check"><input type="checkbox" id="o-safe" data-key="cropSafe" aria-describedby="tip-safe"> Never cut into any page's content</label>
+        <span class="tip" role="tooltip" id="tip-safe">Stops every crop at the edge of the content, even with negative margins or extra trimming. Pages left out above are not protected.</span>
+      </div>
+      <div class="field">
+        <label class="check"><input type="checkbox" id="o-evenodd" data-key="evenOdd" aria-describedby="tip-evenodd"> Crop odd and even pages separately</label>
+        <span class="tip" role="tooltip" id="tip-evenodd">For books whose inner and outer margins differ: odd pages are cropped together, and even pages together.</span>
+      </div>
+      <div class="field">
+        <label class="check"><input type="checkbox" id="o-khc" data-key="keepHorizCenter" aria-describedby="tip-khc"> Cut left and right equally</label>
+        <span class="tip" role="tooltip" id="tip-khc">Uses the smaller of the left and right crops on both sides, so the page keeps its horizontal center.</span>
+      </div>
+      <div class="field">
+        <label class="check"><input type="checkbox" id="o-kvc" data-key="keepVertCenter" aria-describedby="tip-kvc"> Cut top and bottom equally</label>
+        <span class="tip" role="tooltip" id="tip-kvc">Uses the smaller of the top and bottom crops on both, so the page keeps its vertical center.</span>
+      </div>
+      <div class="field row">
+        <label for="o-center">Center the content</label>
+        <select id="o-center" data-key="centerText" aria-describedby="tip-center">
+          <option value="off">No</option>
+          <option value="both">Both ways</option>
+          <option value="horizontal">Left to right</option>
+          <option value="vertical">Top to bottom</option>
+        </select>
+        <span class="tip" role="tooltip" id="tip-center">Moves each page's crop so the content sits in the middle of the new page, where there is room to do so.</span>
+      </div>
     </details>
-    <div class="settings-file">
-      <p class="hint">Your settings are remembered in this browser.</p>
+
+    <details class="group">
+      <summary>Pages</summary>
+      <div class="field row">
+        <label for="o-pages">Only crop pages</label>
+        <input id="o-pages" data-key="pages" type="text" spellcheck="false" autocomplete="off" placeholder="All" aria-describedby="tip-pages err-pages">
+        <span class="tip" role="tooltip" id="tip-pages">Page numbers and ranges, counting from 1, for example 1-3, 7. Other pages are kept as they are. Leave empty to crop all pages.</span>
+        <span class="field-error" id="err-pages"></span>
+      </div>
+      <div class="field row">
+        <label for="o-ratio">Page shape</label>
+        <input id="o-ratio" data-key="pageRatio" type="text" spellcheck="false" autocomplete="off" placeholder="As cropped" aria-describedby="tip-ratio err-ratio">
+        <span class="tip" role="tooltip" id="tip-ratio">Width to height, such as 3:4 or 0.75. Every cropped page is made this shape by adding margin on two opposite sides, never by cutting. Useful for e-readers and tablets.</span>
+        <span class="field-error" id="err-ratio"></span>
+      </div>
+    </details>
+
+    <details class="group">
+      <summary>Content detection</summary>
+      <div class="field row">
+        <label for="o-threshold">What counts as white</label>
+        <input id="o-threshold" data-key="threshold" type="number" min="-255" max="255" step="1" inputmode="numeric" aria-describedby="tip-threshold">
+        <span class="tip" role="tooltip" id="tip-threshold">Pixels lighter than this level (0 black to 255 white, default 191) count as blank paper. Lower it for scans with grey paper. For light text on a dark page, enter a negative number.</span>
+      </div>
+      <div class="field row">
+        <label for="o-res">Detail</label>
+        <select id="o-res" data-key="resolution" aria-describedby="tip-res">
+          <option value="72">72 dpi</option>
+          <option value="150">150 dpi</option>
+          <option value="300">300 dpi</option>
+        </select>
+        <span class="tip" role="tooltip" id="tip-res">Resolution used to find the content. Higher values find small marks more exactly but take longer and use more memory.</span>
+      </div>
+      <div class="field row">
+        <label for="o-smooths">Smoothing passes</label>
+        <input id="o-smooths" data-key="smooths" type="number" min="0" max="10" step="1" inputmode="numeric" aria-describedby="tip-smooths">
+        <span class="tip" role="tooltip" id="tip-smooths">For noisy scans: smooth the page image this many times before looking for content, so specks are not taken for text.</span>
+      </div>
+      <div class="field row">
+        <label for="o-blurs">Blur passes</label>
+        <input id="o-blurs" data-key="blurs" type="number" min="0" max="10" step="1" inputmode="numeric" aria-describedby="tip-blurs">
+        <span class="tip" role="tooltip" id="tip-blurs">Like smoothing, but stronger: blur the page image this many times before looking for content.</span>
+      </div>
+    </details>
+
+    <details class="group">
+      <summary>Output</summary>
+      <div class="field">
+        <div class="segmented" role="radiogroup" aria-label="What to do" aria-describedby="tip-mode">
+          <label><input type="radio" name="mode" id="o-mode-crop" value="crop" data-key="mode"> Crop</label>
+          <label><input type="radio" name="mode" id="o-mode-restore" value="restore" data-key="mode"> Undo an earlier crop</label>
+        </div>
+        <span class="tip" role="tooltip" id="tip-mode">Undo an earlier crop restores the original pages of a PDF cropped before by this page or by pdfCropMargins. The other settings are not used.</span>
+      </div>
+      <div class="field">
+        <label class="check"><input type="checkbox" id="o-undo" data-key="saveUndo" aria-describedby="tip-undo"> Keep undo information in the file</label>
+        <span class="tip" role="tooltip" id="tip-undo">Stores the original page size inside the cropped PDF, so the crop can be undone later. Turn off only if another program has trouble with it.</span>
+      </div>
+    </details>
+
+    <details class="group advanced" id="advanced">
+      <summary>Command line</summary>
+      <p class="hint">The same settings as <a href="https://github.com/abarker/pdfCropMargins">pdfCropMargins</a> options. Edit the line to use any other option; the controls above are then not used.</p>
+      <input id="cmd" type="text" spellcheck="false" autocomplete="off" aria-label="pdfCropMargins options" aria-describedby="cmd-status">
+      <p class="cmd-status" id="cmd-status" aria-live="polite"></p>
+      <button type="button" class="link" id="cmd-reset" hidden>Use the controls above</button>
+    </details>
+
+    <div class="panel-foot">
+      <p class="hint">Settings are remembered in this browser.</p>
       <div class="settings-actions">
-        <button type="button" class="link" id="settings-export">Save settings to a file</button>
-        <button type="button" class="link" id="settings-import">Load settings from a file</button>
-        <button type="button" class="link" id="defaults">Restore default settings</button>
+        <button type="button" id="settings-export">Save to file</button>
+        <button type="button" id="settings-import">Load from file</button>
+        <button type="button" id="defaults">Restore defaults</button>
       </div>
       <input type="file" id="settings-file" accept=".json,application/json" hidden>
       <p class="settings-status" id="settings-status" aria-live="polite"></p>
     </div>
-  </section>
+  </aside>
 
-  <section class="sheet files" aria-labelledby="files-title">
-    <h2 id="files-title">Files</h2>
+  <main class="work" id="work" aria-labelledby="files-title">
+    <h2 id="files-title" class="visually-hidden">Files</h2>
+    <div class="toolbar">
+      <button type="button" class="primary" id="add">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v12M2 8h12"/></svg>Add PDFs</button>
+      <button type="button" id="recrop" disabled>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8A5.5 5.5 0 1 1 11.9 4.1M12 1.5v3h-3"/></svg>Crop all again</button>
+      <button type="button" id="zip" disabled>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8M4.5 6.5 8 10l3.5-3.5M2.5 13.5h11"/></svg><span id="zip-label">Download all as ZIP</span></button>
+      <button type="button" id="clear" disabled>Clear list</button>
+      <label class="password">
+        <span>Password</span>
+        <input type="password" id="password" autocomplete="off" placeholder="Only for protected PDFs">
+      </label>
+    </div>
+    <p class="summary" id="summary" aria-live="polite"></p>
+    <p class="zip-status" id="zip-status" aria-live="polite"></p>
+    <ol class="results" id="results" aria-live="polite"></ol>
     <label class="drop" id="drop">
       <input type="file" id="file" accept="application/pdf,.pdf" multiple>
       <span class="drop-main">Drop PDFs here or <span class="pick">choose files</span></span>
-      <span class="drop-sub">Several files at once are fine. Each one is cropped with the settings on this page.</span>
+      <span class="drop-sub">Each file is cropped with your settings as soon as it is added.</span>
     </label>
-    <label class="password">PDF password <span class="hint-inline">(only for protected files)</span>
-      <input type="password" id="password" autocomplete="off">
-    </label>
-    <ol class="results" id="results" aria-live="polite"></ol>
-    <div class="list-actions">
-      <button type="button" class="zip" id="zip" hidden>Download all as ZIP</button>
-      <button type="button" class="link" id="clear" hidden>Clear the list</button>
-    </div>
-    <p class="zip-status" id="zip-status" aria-live="polite"></p>
-  </section>
-</main>
+  </main>
+</div>
+
 <footer>
   <p>Free software under the <a href="LICENSE">GNU AGPL&nbsp;3.0</a>. <a href="https://github.com/notdevelopers-dev/pdf-cropping">Source code</a> and <a href="THIRD_PARTY_NOTICES.md">third-party notices</a>.
   Cropping follows <a href="https://github.com/abarker/pdfCropMargins">pdfCropMargins</a> by Allen Barker; PDF rendering by <a href="https://mupdf.com/">MuPDF</a> from Artifex.</p>

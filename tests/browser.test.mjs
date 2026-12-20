@@ -11,6 +11,7 @@ import path from "node:path";
 import * as mupdf from "mupdf";
 import { chromium } from "playwright";
 import { crop } from "../src/pdfcropmargins/core.mjs";
+import { DEFAULTS, buildArgs } from "../src/web/options.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pdf-cropping-"));
@@ -33,6 +34,8 @@ fs.writeFileSync(plain, makePdf(false));
 fs.writeFileSync(locked, makePdf(true));
 const long = path.join(tmp, "long.pdf");
 fs.writeFileSync(long, makePdf(false, 14));
+const single = path.join(tmp, "single.pdf");
+fs.writeFileSync(single, makePdf(false, 1));
 const DEFAULT_ARGV = ["-s", "-u", "-cs", "-p4", "30", "3", "30", "3"];
 
 /** Читає ZIP без стиснення (такий, як робить сайт): ім'я -> байти. */
@@ -55,8 +58,11 @@ function readZip(buf) {
 }
 
 // Друга половина /ID у трейлері випадкова: MuPDF (і PyMuPDF в оригіналі) оновлює її при кожному
-// збереженні документа, який мав /ID. Порівнюємо все, крім неї.
-const maskId = (u8) => Buffer.from(u8).toString("latin1").replace(/\/ID\s*\[\s*<([0-9A-Fa-f]*)>\s*<[0-9A-Fa-f]*>\s*\]/g, "/ID[<$1><>]");
+// збереженні документа, який мав /ID. Порівнюємо все, крім неї. Рядок у PDF записується або як
+// <hex>, або як (літерал) — залежно від байтів, тож випадкова половина буває в обох формах.
+const PDF_STRING = String.raw`(?:<[0-9A-Fa-f\s]*>|\((?:\\[\s\S]|[^\\)])*\))`;
+const ID_RE = new RegExp(String.raw`/ID\s*\[\s*(${PDF_STRING})\s*${PDF_STRING}\s*\]`, "g");
+const maskId = (u8) => Buffer.from(u8).toString("latin1").replace(ID_RE, "/ID[$1<>]");
 const expected = (file, argv) => maskId(crop(mupdf, new Uint8Array(fs.readFileSync(file)), argv, path.basename(file)).output);
 
 let server, browser, context, page;
@@ -154,7 +160,8 @@ test("pages can be previewed with the new edge marked", async () => {
   assert.equal(await row.locator("figure").count(), 12);
   await row.getByRole("button", { name: /Show more pages \(12 of 14 shown\)/ }).click();
   await row.locator("figure").nth(13).waitFor();
-  assert.equal(await row.locator("figcaption").last().textContent(), "Page 14");
+  assert.equal(await row.locator("figcaption span").last().evaluate(e => e.previousElementSibling.textContent), "Page 14");
+  assert.match(await row.locator("figcaption .size").last().textContent(), /^\d+ × \d+ pt, was 595 × 842$/);
   // рамка лежить усередині сторінки і менша за неї, зображення справді намальоване
   const geo = await row.locator("figure svg").first().evaluate((svg) => {
     const img = svg.querySelector("image"), edge = svg.querySelector("rect.edge");
@@ -170,9 +177,9 @@ test("pages can be previewed with the new edge marked", async () => {
 
 test("several results download as one ZIP", async () => {
   await page.click("#clear");
-  assert.ok(await page.locator("#zip").isHidden());
+  assert.ok(await page.locator("#zip").isDisabled());
   await dropAndWait([plain, plain, long]);
-  assert.equal(await page.textContent("#zip"), "Download all as ZIP (3 files)");
+  assert.equal(await page.textContent("#zip-label"), "Download all as ZIP (3 files)");
   const [dl] = await Promise.all([page.waitForEvent("download"), page.click("#zip")]);
   assert.equal(dl.suggestedFilename(), "cropped-pdfs.zip");
   const files = readZip(fs.readFileSync(await dl.path()));
@@ -180,7 +187,8 @@ test("several results download as one ZIP", async () => {
   assert.equal(maskId(files.get("plain_cropped (2).pdf")), expected(plain, DEFAULT_ARGV));
   assert.equal(maskId(files.get("long_cropped.pdf")), expected(long, DEFAULT_ARGV));
   await page.click("#clear");
-  assert.ok(await page.locator("#zip").isHidden());
+  assert.ok(await page.locator("#zip").isDisabled());
+  assert.equal(await page.locator(".results li").count(), 0);
 });
 
 test("settings can be saved to a file and loaded back", async () => {
@@ -209,6 +217,94 @@ test("settings can be saved to a file and loaded back", async () => {
   await page.reload();
   assert.equal(await page.inputValue("#cmd"), "-s -u -cs -p4 12 3 30 3");
   await page.click("#defaults");
+});
+
+test("presets set the controls and show which one is active", async () => {
+  await page.getByRole("button", { name: "Book pages" }).click();
+  assert.equal(await page.inputValue("#cmd"), "-s -u -cs -p4 30 3 30 3 -e");
+  assert.ok(await page.isChecked("#o-evenodd"));
+  assert.equal(await page.getAttribute("[data-preset=book]", "aria-pressed"), "true");
+  await page.getByRole("button", { name: "E-reader 3:4" }).click();
+  assert.equal(await page.inputValue("#o-ratio"), "3:4");
+  assert.equal(await page.inputValue("#m-left"), "10");
+  await page.fill("#m-left", "11");
+  assert.equal(await page.locator("[data-preset][aria-pressed=true]").count(), 0);
+  await page.click("#defaults");
+  assert.equal(await page.getAttribute("[data-preset=default]", "aria-pressed"), "true");
+});
+
+test("each setting explains itself on hover and with its ? button", async () => {
+  const tip = page.locator("#tip-evenodd");
+  const visible = () => tip.evaluate(e => getComputedStyle(e).visibility === "visible");
+  assert.equal(await visible(), false);
+  await page.locator("label.check", { hasText: "Crop odd and even pages separately" }).hover();
+  await page.waitForFunction(() => getComputedStyle(document.getElementById("tip-evenodd")).visibility === "visible");
+  await page.mouse.move(5, 5);
+  await page.waitForFunction(() => getComputedStyle(document.getElementById("tip-evenodd")).visibility === "hidden");
+  const q = page.locator(".field:has(#o-evenodd) button.q");
+  assert.equal(await q.getAttribute("aria-expanded"), "false");
+  await q.click();
+  assert.equal(await q.getAttribute("aria-expanded"), "true");
+  await page.mouse.move(5, 5);
+  assert.equal(await visible(), true);
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => getComputedStyle(document.getElementById("tip-evenodd")).visibility === "hidden");
+  // кожне налаштування має пояснення, і поле на нього посилається
+  const missing = await page.evaluate(() => [...document.querySelectorAll("[data-key]")]
+    .filter(c => !(c.getAttribute("aria-describedby") || c.closest("[aria-describedby]")?.getAttribute("aria-describedby") || "")
+      .split(" ").some(id => document.getElementById(id)?.classList.contains("tip")))
+    .map(c => c.id));
+  assert.deepEqual(missing, []);
+});
+
+test("extra settings are checked and give the same file as the port", async () => {
+  await page.getByText("Pages", { exact: true }).click();
+  await page.fill("#o-pages", "1-2, x");
+  assert.match(await page.textContent("#err-pages"), /page numbers and ranges/);
+  await dropAndWait([plain]);
+  assert.match(await lastStatus(), /fix the settings marked in red/);
+  await page.fill("#o-pages", "1-2");
+  assert.equal(await page.textContent("#err-pages"), "");
+  await page.getByText("Content detection").click();
+  await page.fill("#o-threshold", "150");
+  await page.selectOption("#o-res", "150");
+  await page.selectOption("#o-center", "both");
+  await page.fill("#a-left", "-6");
+  const argv = buildArgs({ ...DEFAULTS, pages: "1-2", threshold: 150, resolution: 150, centerText: "both", offsetLeft: -6 });
+  assert.equal(await page.inputValue("#cmd"), argv.join(" "));
+  await page.locator(".results li").last().getByRole("button", { name: "Try again" }).click();
+  await page.waitForFunction(() => !window.__pdfCropping.busy);
+  assert.deepEqual((await downloadLast()).bytes, expected(plain, argv));
+  await page.click("#defaults");
+});
+
+test("changed settings mark older results, which can be cropped again or removed", async () => {
+  await page.click("#clear");
+  await dropAndWait([plain, long]);
+  assert.equal(await page.locator(".results li.stale").count(), 0);
+  await page.fill("#m-top", "50");
+  assert.equal(await page.locator(".results li.stale").count(), 2);
+  assert.match(await page.textContent("#summary"), /settings changed after 2 files were cropped/);
+  await page.getByRole("button", { name: "Crop all again" }).click();
+  await page.waitForFunction(() => !window.__pdfCropping.busy);
+  assert.equal(await page.locator(".results li.stale").count(), 0);
+  assert.deepEqual((await downloadLast()).bytes, expected(long, buildArgs({ ...DEFAULTS, top: 50 })));
+  await page.getByRole("button", { name: "Remove long.pdf from the list" }).click();
+  assert.equal(await page.locator(".results li").count(), 1);
+  assert.match(await page.textContent("#summary"), /^1 file: 1 cropped\.$/);
+  await page.click("#defaults");
+  await page.click("#clear");
+});
+
+test("settings that pdfCropMargins can't use on a file are explained", async () => {
+  await page.getByRole("button", { name: "Book pages" }).click();
+  await dropAndWait([single]);
+  assert.match(await lastStatus(), /odd and even pages can't be cropped separately in a document with one page/);
+  await page.click("#defaults");
+  await page.locator(".results li").last().getByRole("button", { name: "Try again" }).click();
+  await page.waitForFunction(() => !window.__pdfCropping.busy);
+  assert.match(await lastStatus(), /Cropped/);
+  await page.click("#clear");
 });
 
 test("works offline after the first visit", async () => {
