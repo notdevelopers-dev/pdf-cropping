@@ -10,14 +10,16 @@ here = os.path.dirname(os.path.abspath(__file__))
 argv = sys.argv[1:]
 out = os.path.abspath(argv[argv.index("--out") + 1]); dirs = argv[:argv.index("--out")]
 only = os.environ.get("CASES")
-cases = json.load(open(os.path.join(here, "cases.json")))["cases"]
-pdfs = sorted(p for d in dirs for p in glob.glob(os.path.join(os.path.abspath(d), "*.pdf")))
+cfg = json.load(open(os.path.join(here, "cases.json")))
+cases, file_cases = cfg["cases"], cfg.get("file_cases", {})
+pdfs = sorted(p for d in dirs for p in glob.glob(os.path.join(os.path.abspath(d), "*.pdf"), include_hidden=True))
 meta = {}
 for case, opts in cases.items():
     if only and case not in only.split(","): continue
     cdir = os.path.join(out, "ref", case); os.makedirs(cdir, exist_ok=True)
     for pdf in pdfs:
         name = os.path.basename(pdf)
+        if name in file_cases and case not in file_cases[name]: continue
         cd = os.path.join(cdir, name + ".cropdata.txt")
         a = [pdf] + [o.replace("{CD}", cd) for o in opts]
         os.chdir(cdir)                      # вихід за замовчуванням пишеться в поточну теку

@@ -89,9 +89,14 @@ function asciiDigits(s) {
     return String(k % 10);
   });
 }
+/** Пробіли, які відкидають float()/int(): ASCII " \t\n\r\v\f" (без \x1c-\x1f) і пробіли
+ *  Unicode поза ASCII (str.isspace). На відміну від JS trim(), U+FEFF сюди не входить. */
+const PY_WS = "[ \\t\\n\\r\\v\\f\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]";
+const PY_STRIP = new RegExp(`^${PY_WS}+|${PY_WS}+$`, "g");
+const pyNumStrip = (s) => String(s).replace(PY_STRIP, "");
 /** Python float(str). */
 export function pyFloat(s) {
-  const t = asciiDigits(String(s).trim());
+  const t = asciiDigits(pyNumStrip(s));
   const low = t.toLowerCase();
   if (/^[+-]?(inf|infinity)$/.test(low)) return low.startsWith("-") ? -Infinity : Infinity;
   if (/^[+-]?nan$/.test(low)) return NaN;
@@ -100,7 +105,7 @@ export function pyFloat(s) {
 }
 /** Python int(str). */
 export function pyInt(s) {
-  const t = asciiDigits(String(s).trim());
+  const t = asciiDigits(pyNumStrip(s));
   if (!/^[+-]?\d(_?\d)*$/.test(t)) throw new PyError("ValueError", `invalid literal for int() with base 10: '${s}'`);
   return Number(t.replace(/_/g, "")) + 0;   // у int немає -0
 }
@@ -118,6 +123,13 @@ export function pyMin(vals) {
 export function pyMax(vals) {
   if (!vals.length) throw new PyError("ValueError", "max() iterable argument is empty");
   return vals.reduce((a, b) => (b > a ? b : a));
+}
+/** Python sorted(values, reverse=reverse) для чисел. reverse=True у CPython — це розворот,
+ *  стабільне сортування через "<" і ще один розворот; з NaN це не те саме, що порівняння (b, a). */
+export function pySorted(values, reverse = false) {
+  const lt = (a, b) => (a < b ? -1 : b < a ? 1 : 0);
+  if (!reverse) return [...values].sort(lt);
+  return [...values].reverse().sort(lt).reverse();
 }
 /** Python-порівняння кортежів (float, int): перший елемент, що не ==, вирішує через <.
  *  З NaN обидва a<b і b<a хибні, тож sort вважає їх рівними (як list.sort у CPython). */

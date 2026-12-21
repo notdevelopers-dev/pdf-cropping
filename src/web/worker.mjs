@@ -4,15 +4,17 @@ import * as mupdf from "./vendor/mupdf/mupdf.js";
 import { crop } from "./pdfcropmargins/core.mjs";
 import { crc32 } from "./zip.mjs";
 
-function cropJob({ id, bytes, argv, name }) {
+function cropJob({ id, bytes, argv, name, password }) {
   const t = performance.now();
   let r;
   try {
+    // Пароль — окремо від argv: так він не потрапить у текст помилки розбору опцій.
     r = crop(mupdf, new Uint8Array(bytes), argv, name, {
+      password,
       onProgress: (page, pages) => self.postMessage({ id, progress: { page, pages } }),
     });
   } catch (e) {
-    r = { exitCode: "exception", error: String(e?.message ?? e), warnings: [] };
+    r = { exitCode: "exception", error: `${e?.name ?? "Error"}: ${e?.message ?? e}`, warnings: [] };
   }
   const msg = { id, done: true, ms: performance.now() - t, exitCode: r.exitCode, outputName: r.outputName,
                 cropDataText: r.cropDataText, warnings: r.warnings, error: r.error, reason: r.reason,

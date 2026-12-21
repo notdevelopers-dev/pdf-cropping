@@ -30,7 +30,8 @@ export const SCHEMA = Object.freeze({
   pages: str(""),                                                             // -g
   pageRatio: str("", 40),                                                     // -spr
   threshold: int(191, -255, 255),                                             // -t
-  resolution: int(72, 18, 600),                                               // -x і -y
+  // -x/-y тут немає: і в оригіналі сторінка завжди малюється в 72 dpi (set_dpi змінює лише
+  // позначку в растрі), тож ця опція на результат не впливає.
   blurs: int(0, 0, 10),                                                       // -nb
   smooths: int(0, 0, 10),                                                     // -ns
   mode: oneOf("crop", ["crop", "restore"]),                                   // -r
@@ -112,7 +113,6 @@ export function buildArgs(settings) {
   if (s.pages) argv.push("-g", compact(s.pages));
   if (s.pageRatio) argv.push("-spr", compact(s.pageRatio));
   if (s.threshold !== SCHEMA.threshold.def) argv.push("-t", String(s.threshold));
-  if (s.resolution !== SCHEMA.resolution.def) argv.push("-x", String(s.resolution), "-y", String(s.resolution));
   if (s.blurs) argv.push("-nb", String(s.blurs));
   if (s.smooths) argv.push("-ns", String(s.smooths));
   if (!s.saveUndo) argv.push("-A");
@@ -136,11 +136,6 @@ export function splitArgs(str) {
 /** argv -> рядок, який splitArgs розбере назад так само. */
 export function formatArgs(argv) {
   return argv.map(a => (a === "" || /[\s'"]/.test(a) ? `'${a.replace(/'/g, `'"'"'`)}'` : a)).join(" ");
-}
-
-/** Додає пароль окремо від видимого рядка опцій (щоб він не потрапляв у поле й localStorage). */
-export function withPassword(argv, password) {
-  return password ? [...argv, `--password=${password}`] : argv;   // "=": пароль може починатися з "-"
 }
 
 // ---------------------------------------------------------------- файл налаштувань

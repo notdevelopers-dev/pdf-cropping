@@ -36,6 +36,8 @@ const long = path.join(tmp, "long.pdf");
 fs.writeFileSync(long, makePdf(false, 14));
 const single = path.join(tmp, "single.pdf");
 fs.writeFileSync(single, makePdf(false, 1));
+const huge = path.join(tmp, "huge.pdf");                    // обрізається довго: є час натиснути Cancel
+fs.writeFileSync(huge, makePdf(false, 400));
 const DEFAULT_ARGV = ["-s", "-u", "-cs", "-p4", "30", "3", "30", "3"];
 
 /** Читає ZIP без стиснення (такий, як робить сайт): ім'я -> байти. */
@@ -57,13 +59,13 @@ function readZip(buf) {
   return out;
 }
 
-// Друга половина /ID у трейлері випадкова: MuPDF (і PyMuPDF в оригіналі) оновлює її при кожному
-// збереженні документа, який мав /ID. Порівнюємо все, крім неї. Рядок у PDF записується або як
-// <hex>, або як (літерал) — залежно від байтів, тож випадкова половина буває в обох формах.
+// /ID у трейлері випадковий: MuPDF (і PyMuPDF в оригіналі) оновлює другу половину при кожному
+// збереженні, а якщо /ID не було, PyMuPDF додає обидві половини випадковими. Порівнюємо все, крім /ID.
+// Рядок у PDF записується або як <hex>, або як (літерал) — залежно від байтів.
 const PDF_STRING = String.raw`(?:<[0-9A-Fa-f\s]*>|\((?:\\[\s\S]|[^\\)])*\))`;
-const ID_RE = new RegExp(String.raw`/ID\s*\[\s*(${PDF_STRING})\s*${PDF_STRING}\s*\]`, "g");
-const maskId = (u8) => Buffer.from(u8).toString("latin1").replace(ID_RE, "/ID[$1<>]");
-const expected = (file, argv) => maskId(crop(mupdf, new Uint8Array(fs.readFileSync(file)), argv, path.basename(file)).output);
+const ID_RE = new RegExp(String.raw`/ID\s*\[\s*${PDF_STRING}\s*${PDF_STRING}\s*\]`, "g");
+const maskId = (u8) => Buffer.from(u8).toString("latin1").replace(ID_RE, "/ID[<><>]");
+const expected = (file, argv, opts) => maskId(crop(mupdf, new Uint8Array(fs.readFileSync(file)), argv, path.basename(file), opts).output);
 
 let server, browser, context, page;
 const external = [], problems = [];
@@ -121,7 +123,7 @@ test("protected PDF asks for the password and works after retry", async () => {
   await page.waitForFunction(() => !window.__pdfCropping.busy);
   assert.match(await lastStatus(), /Cropped/);
   const { bytes } = await downloadLast();
-  assert.deepEqual(bytes, expected(locked, ["-s", "-u", "-cs", "-p4", "30", "3", "30", "3", "--password=secret"]));
+  assert.deepEqual(bytes, expected(locked, DEFAULT_ARGV, { password: "secret" }));
   await page.fill("#password", "");
   // перегляд використовує пароль, з яким файл обрізано, а не поточне поле
   const row = page.locator(".results li").last();
@@ -267,10 +269,9 @@ test("extra settings are checked and give the same file as the port", async () =
   assert.equal(await page.textContent("#err-pages"), "");
   await page.getByText("Content detection").click();
   await page.fill("#o-threshold", "150");
-  await page.selectOption("#o-res", "150");
   await page.selectOption("#o-center", "both");
   await page.fill("#a-left", "-6");
-  const argv = buildArgs({ ...DEFAULTS, pages: "1-2", threshold: 150, resolution: 150, centerText: "both", offsetLeft: -6 });
+  const argv = buildArgs({ ...DEFAULTS, pages: "1-2", threshold: 150, centerText: "both", offsetLeft: -6 });
   assert.equal(await page.inputValue("#cmd"), argv.join(" "));
   await page.locator(".results li").last().getByRole("button", { name: "Try again" }).click();
   await page.waitForFunction(() => !window.__pdfCropping.busy);
@@ -289,11 +290,83 @@ test("changed settings mark older results, which can be cropped again or removed
   await page.waitForFunction(() => !window.__pdfCropping.busy);
   assert.equal(await page.locator(".results li.stale").count(), 0);
   assert.deepEqual((await downloadLast()).bytes, expected(long, buildArgs({ ...DEFAULTS, top: 50 })));
+  // ZIP зі старими результатами — лише після підтвердження
+  await page.fill("#m-top", "40");
+  await page.click("#zip");
+  assert.ok(await page.locator("#zip-confirm").isVisible());
+  assert.match(await page.textContent("#zip-confirm-text"), /2 files were cropped with older settings/);
+  assert.equal(await page.evaluate(() => document.activeElement.id), "zip-anyway");
+  const [dl] = await Promise.all([page.waitForEvent("download"), page.click("#zip-anyway")]);
+  assert.equal(dl.suggestedFilename(), "cropped-pdfs.zip");
+  assert.ok(await page.locator("#zip-confirm").isHidden());
+  await page.fill("#m-top", "50");
   await page.getByRole("button", { name: "Remove long.pdf from the list" }).click();
   assert.equal(await page.locator(".results li").count(), 1);
   assert.match(await page.textContent("#summary"), /^1 file: 1 cropped\.$/);
   await page.click("#defaults");
   await page.click("#clear");
+});
+
+test("only PDFs are added, and the rest is counted", async () => {
+  const txt = path.join(tmp, "notes.txt");
+  fs.writeFileSync(txt, "not a pdf");
+  await dropAndWait([plain, txt]);
+  assert.equal(await page.locator(".results li").count(), 1);
+  assert.match(await page.textContent("#summary"), /1 of 2 items was skipped: only PDF files can be cropped\./);
+  await page.click("#clear");
+  await dropAndWait([txt]);
+  assert.equal(await page.textContent("#summary"), "Only PDF files can be cropped.");
+});
+
+test("keyboard focus stays in the list when rows are removed", async () => {
+  await dropAndWait([plain, single]);
+  await page.getByRole("button", { name: "Remove plain.pdf from the list" }).focus();
+  await page.keyboard.press("Enter");
+  assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), "Remove single.pdf from the list");
+  await page.keyboard.press("Enter");
+  assert.equal(await page.evaluate(() => document.activeElement.id), "add");
+  assert.equal(await page.locator(".results li").count(), 0);
+});
+
+test("a long crop can be cancelled and tried again", async () => {
+  await page.setInputFiles("#file", [huge]);
+  const cancel = page.getByRole("button", { name: "Cancel huge.pdf" });
+  await page.waitForFunction(() => document.querySelector(".results li.working progress")?.max > 1);
+  await cancel.focus();
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => !window.__pdfCropping.busy);
+  assert.equal(await lastStatus(), "Cancelled.");
+  assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), "Try again: huge.pdf");
+  await page.waitForFunction(() => /huge\.pdf: Cancelled\. All files finished\./.test(document.getElementById("announce").textContent));
+  await page.click("#clear");
+  await dropAndWait([plain]);                                 // рушій запускається наново
+  assert.match(await lastStatus(), /Cropped/);
+  await page.click("#clear");
+});
+
+test("a crashed engine is reported and the next try starts a new one", async () => {
+  const ctx = await browser.newContext({ serviceWorkers: "block" });
+  const p = await ctx.newPage();
+  try {
+    await p.route("**/worker.mjs", (route) => route.fulfill({
+      contentType: "text/javascript", body: "postMessage({ ready: true }); onmessage = () => { throw new Error('boom'); };" }));
+    await p.goto(BASE);
+    await p.setInputFiles("#file", [plain]);
+    await p.waitForFunction(() => !window.__pdfCropping.busy);
+    const status = p.locator(".results li .status");
+    assert.equal(await status.textContent(), "The cropping engine stopped unexpectedly. Try again; if it happens again, reload the page.");
+    await p.unroute("**/worker.mjs");
+    await p.getByRole("button", { name: "Try again: plain.pdf" }).click();
+    await p.waitForFunction(() => !window.__pdfCropping.busy);
+    assert.match(await status.textContent(), /Cropped/);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test("the local server rejects a malformed path", async () => {
+  const r = await fetch(BASE + "%E0%A4%A");
+  assert.equal(r.status, 400);
 });
 
 test("settings that pdfCropMargins can't use on a file are explained", async () => {
@@ -322,10 +395,13 @@ test("works offline after the first visit", async () => {
   }
 });
 
-test("a new version is offered and loads after Reload", async () => {
+test("a new version is offered and loads after Reload; other tabs learn about it", async () => {
   const swFile = path.join(root, "dist/sw.js");
   const original = fs.readFileSync(swFile, "utf8");
   const oldKeys = await page.evaluate(() => caches.keys());
+  const other = await context.newPage();                      // друга вкладка старої версії
+  await other.goto(BASE);
+  await other.waitForFunction(() => !!navigator.serviceWorker.controller);
   fs.writeFileSync(swFile, original.replace(/const VERSION = "([0-9a-f]+)"/, 'const VERSION = "$1-next"'));
   try {
     await page.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
@@ -334,8 +410,15 @@ test("a new version is offered and loads after Reload", async () => {
     assert.ok(await page.locator("#update").isHidden());
     await page.waitForFunction((old) => caches.keys().then(k => k.length === 1 && !old.includes(k[0])), oldKeys);
     assert.match((await page.evaluate(() => caches.keys()))[0], /-next$/);
+    // інша вкладка: пропонує перезавантажитися і не запускає рушій нової версії під старою сторінкою
+    await other.locator("#update").waitFor();
+    assert.match(await other.textContent("#update-text"), /updated in another tab/);
+    await other.setInputFiles("#file", [plain]);
+    await other.waitForFunction(() => !window.__pdfCropping.busy);
+    assert.match(await other.locator(".results li .status").textContent(), /updated in another tab\. Reload/);
   } finally {
     fs.writeFileSync(swFile, original);
+    await other.close();
   }
 });
 

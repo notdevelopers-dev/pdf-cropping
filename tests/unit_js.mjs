@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Перевіряє pyutil/pillow/argparse порту проти еталону з unit_ref.py.
 import fs from "node:fs";
-import { pyRound, pyRoundInt, pyRepr, pyFloat, pyInt } from "../src/pdfcropmargins/pyutil.mjs";
+import { pyRound, pyRoundInt, pyRepr, pyFloat, pyInt, pySorted } from "../src/pdfcropmargins/pyutil.mjs";
 import { filter5x5, BLUR, SMOOTH_MORE, thresholdImage, getbbox } from "../src/pdfcropmargins/pillow.mjs";
 import { parseArgs } from "../src/pdfcropmargins/argparse.mjs";
 const ref = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
@@ -13,6 +13,12 @@ for (const [v, e] of ref.repr) check("repr", pyRepr(v) === e, `${v} -> ${pyRepr(
 const tryf = (f, s) => { try { return ["ok", pyRepr(f(s)) ]; } catch (e) { return ["err", e.pyType]; } };
 for (const [s, e] of ref.float) { const r = tryf(pyFloat, s); check("float", r[0] === e[0] && (r[0] === "err" ? r[1] === e[1] : r[1] === e[1]), `${JSON.stringify(s)} -> ${r} != ${e}`); }
 for (const [s, e] of ref.int) { const r = tryf(pyInt, s); const ee = e[0] === "ok" ? ["ok", pyRepr(Number(e[1]))] : e; check("int", r[0] === ee[0] && (r[0] === "err" || r[1] === ee[1]), `${JSON.stringify(s)} -> ${r} != ${e}`); }
+for (const [lst, asc, desc] of ref.sorted) {
+  const v = lst.map(pyFloat);
+  const a = pySorted(v).map(pyRepr), d = pySorted(v, true).map(pyRepr);
+  check("sorted", JSON.stringify(a) === JSON.stringify(asc), `${lst} -> ${a} != ${asc}`);
+  check("sorted reverse", JSON.stringify(d) === JSON.stringify(desc), `${lst} -> ${d} != ${desc}`);
+}
 for (const im of ref.pillow) {
   const img = { width: im.w, height: im.h, data: Uint8Array.from(im.data) };
   const eq = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);

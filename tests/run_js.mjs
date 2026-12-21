@@ -10,7 +10,7 @@ const argv = process.argv.slice(2);
 const out = path.resolve(argv[argv.indexOf("--out") + 1]);
 const dirs = argv.slice(0, argv.indexOf("--out"));
 const only = process.env.CASES?.split(",");
-const { cases } = JSON.parse(fs.readFileSync(new URL("./cases.json", import.meta.url)));
+const { cases, file_cases: fileCases = {} } = JSON.parse(fs.readFileSync(new URL("./cases.json", import.meta.url)));
 const pdfs = dirs.flatMap(d => fs.readdirSync(d).filter(f => f.endsWith(".pdf")).map(f => path.resolve(d, f))).sort();
 const meta = {};
 for (const [name, opts] of Object.entries(cases)) {
@@ -18,6 +18,7 @@ for (const [name, opts] of Object.entries(cases)) {
   const cdir = path.join(out, "js", name); fs.mkdirSync(cdir, { recursive: true });
   for (const pdf of pdfs) {
     const base = path.basename(pdf);
+    if (fileCases[base] && !fileCases[base].includes(name)) continue;
     const a = opts.map(o => o.replace("{CD}", path.join(cdir, base + ".cropdata.txt")));
     const r = crop(mupdf, new Uint8Array(fs.readFileSync(pdf)), a, base);
     const rec = { exitCode: r.exitCode, outputName: r.output ? r.outputName : null };

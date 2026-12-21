@@ -15,11 +15,11 @@ export const UI_SETTINGS = {
     offsetLeft: 2, offsetTop: -3, offsetRight: 4, offsetBottom: 0,
     preCropLeft: 5, preCropTop: 5, preCropRight: 5, preCropBottom: 5,
     evenOdd: true, ignorePages: 1, keepHorizCenter: true, centerText: "both",
-    pages: "1-3, 5", pageRatio: "3:4", threshold: 170, resolution: 150, blurs: 1, smooths: 1, saveUndo: false,
+    pages: "1-3, 5", pageRatio: "3:4", threshold: 170, blurs: 1, smooths: 1, saveUndo: false,
   },
   ui_content: {
     ...DEFAULTS, percentText: true, left: 5, top: 5, right: 5, bottom: 5, uniform: false, samePageSize: false,
-    keepVertCenter: true, centerText: "vertical", pages: "2-4", resolution: 300,
+    keepVertCenter: true, centerText: "vertical", pages: "2-4",
   },
   ui_dark: { ...DEFAULTS, cropSafe: false, threshold: -100, smooths: 2, offsetLeft: -10, offsetRight: -10, centerText: "horizontal" },
   ui_restore: { ...DEFAULTS, mode: "restore" },

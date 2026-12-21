@@ -5,7 +5,8 @@ python compare.py OUT_DIR [--render]
 вихідного файлу, текст -wcdf, і у вихідних PDF: кількість сторінок, шифрування,
 сирі значення /MediaBox /CropBox /TrimBox /ArtBox /BleedBox /Rotate кожної сторінки
 (рядки з PDF, тобто до останнього знака), увесь словник /Info, а з --render —
-хеш растру кожної сторінки (72 dpi)."""
+хеш растру кожної сторінки (72 dpi). Нарешті — самі байти файлу, крім випадкових
+значень /ID, рядка з версією MuPDF і зсувів у таблиці xref."""
 import hashlib, json, os, re, sys, warnings, collections
 warnings.filterwarnings("ignore")
 import pymupdf
@@ -30,6 +31,18 @@ def extract(path):
     if render:
         r["raster"] = [raster_md5(p) for p in d]
     return r
+
+# Байти файлу без того, що в MuPDF випадкове або залежить від версії: /ID (другий елемент
+# генерується щоразу, а за відсутності /ID у вхідному файлі випадковий і перший; записується
+# як <hex> або (рядок)), рядок "% Written by MuPDF x.y.z"
+# і зсуви в таблиці xref (довжина /ID у формі рядка різна).
+PDF_STR = rb"(?:<[0-9A-Fa-f\s]*>|\((?:\\[\s\S]|[^\\)])*\))"
+def norm_bytes(path):
+    b = open(path, "rb").read()
+    b = re.sub(rb"/ID\s*\[\s*" + PDF_STR + rb"\s*" + PDF_STR + rb"\s*\]", rb"/ID[<><>]", b)
+    b = re.sub(rb"% Written by MuPDF [0-9.]+", b"% Written by MuPDF", b)
+    b = re.sub(rb"\n\d{10} \d{5} ([nf])", rb"\n0000000000 00000 \1", b)
+    return re.sub(rb"startxref\s+\d+", b"startxref 0", b)
 
 def raster_md5(page):
     try:
@@ -76,6 +89,7 @@ for key in sorted(ref):
                     diffs.append(f"info: {dd}")
                 else:
                     diffs.append(f"{k}: {str(ea[k])[:100]} != {str(eb[k])[:100]}")
+        if not diffs and norm_bytes(pa) != norm_bytes(pb): diffs.append("bytes differ")
         stats["pdf_compared"] += 1
     elif os.path.exists(pa) != os.path.exists(pb) and (a.get("outputName") or b.get("outputName")):
         diffs.append(f"output exists ref={os.path.exists(pa)} js={os.path.exists(pb)}")

@@ -39,6 +39,7 @@ jobs:
         run: npm run test:unit
       - name: End-to-end against the original pdfCropMargins
         run: npm run test:e2e
+        timeout-minutes: 15     # зациклення на якомусь файлі має впасти, а не чекати 30 хвилин
       - name: Restore (-r) compatibility in both directions
         run: npm run test:restore
       - name: Browser test of the built site

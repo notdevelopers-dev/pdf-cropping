@@ -22,11 +22,21 @@ out["repr"] = [[v, repr(v)] for v in vals]
 # float()/int() з рядків
 fs = ["1", " 2.5 ", "-3e2", "1_000.5", "1__0", "inf", "-Infinity", "nan", "+.5", "5.", ".", "abc", "1e", "0x10",
       "١٢", "1_", "_1", "1e1_0", "  -0  ", "", "+", "1.5e-3", "007"]
+# пробіли, які Python відкидає (або ні) довкола числа: не те саме, що trim() у JS
+fs += [c + "1" + c for c in "\x0b\x0c\x1c\x1d\x1e\x1f\x85\xa0\u1680\u2000\u200a\u200b\u2028\u202f\u205f\u3000\ufeff\u180e"]
+fs += ["1\xa02", "\xa0-1.5\u3000", "\ufeff1.5"]
 def tryf(f, s):
     try: return ["ok", repr(f(s))]
     except Exception as e: return ["err", type(e).__name__]
 out["float"] = [[s, tryf(float, s)] for s in fs]
 out["int"] = [[s, tryf(int, s)] for s in fs]
+
+# sorted() і sorted(reverse=True) зі стабільністю й NaN (значення як repr)
+pool = [float("nan"), 0.0, -0.0, 1.5, -2.0, float("inf"), float("-inf"), 3.0, 3.0]
+out["sorted"] = []
+for _ in range(400):
+    lst = [random.choice(pool + [round(random.uniform(-5, 5), 1)]) for _ in range(random.randint(0, 12))]
+    out["sorted"].append([[repr(v) for v in lst], [repr(v) for v in sorted(lst)], [repr(v) for v in sorted(lst, reverse=True)]])
 
 # Pillow: BLUR / SMOOTH_MORE / point / getbbox на випадкових L-зображеннях
 imgs = []

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Інтерфейс: налаштування, черга файлів, перегляд сторінок, ZIP, файл налаштувань, офлайн.
 import { SCHEMA, DEFAULTS, PRESETS, matchPreset, normalizeSettings, validateSettings, buildArgs, splitArgs,
-         formatArgs, withPassword, fmtBytes, exportSettings, importSettings } from "./options.mjs";
+         formatArgs, fmtBytes, exportSettings, importSettings } from "./options.mjs";
 import { parseArgs, ArgError } from "./pdfcropmargins/argparse.mjs";
 import { crc32, makeZip } from "./zip.mjs";
 
@@ -12,6 +12,14 @@ const STORE = "pdf-cropping:v1";
 const PREVIEW_BATCH = 12;                 // сторінок за раз у попередньому перегляді
 const PREVIEW_SIZE = 420;                 // довша сторона мініатюри, px
 const SVG = "http://www.w3.org/2000/svg";
+const STALL_MS = 60_000;                  // без поступу стільки часу — підказати, що можна скасувати
+const APP_VERSION = document.querySelector('meta[name="app-version"]')?.content ?? "dev";
+
+// Trusted Types (див. CSP): скриптами можуть бути лише ці два файли сайту.
+const policy = globalThis.trustedTypes?.createPolicy("app", {
+  createScriptURL: (url) => { if (url === "worker.mjs" || url === "sw.js") return url; throw new TypeError(`Blocked script URL ${url}`); },
+});
+const scriptURL = (url) => (policy ? policy.createScriptURL(url) : url);
 
 const el = (tag, props = {}, ...children) => {
   const e = Object.assign(document.createElement(tag), props);
@@ -45,6 +53,7 @@ for (const field of document.querySelectorAll("#settings .field")) {
   const q = button("?", () => {
     const open = !field.classList.contains("open");
     closeTips();
+    placeTip(field);
     field.classList.toggle("open", open);
     q.setAttribute("aria-expanded", String(open));
   }, { className: "q" });
@@ -62,6 +71,17 @@ for (const field of document.querySelectorAll("#settings .field")) {
     field.classList.add("inline");
     first.after(q);
   }
+}
+/** Підказка під полем, а якщо внизу панелі для неї немає місця — над ним. */
+function placeTip(field) {
+  const tip = field.querySelector(":scope > .tip");
+  if (!tip) return;
+  const box = $("settings").getBoundingClientRect(), f = field.getBoundingClientRect();
+  const bottom = Math.min(box.bottom, window.innerHeight), top = Math.max(box.top, 0);
+  field.classList.toggle("tip-up", f.bottom + tip.offsetHeight + 4 > bottom && f.top - tip.offsetHeight - 4 >= top);
+}
+for (const f of document.querySelectorAll("#settings .field")) {
+  for (const t of ["mouseenter", "focusin"]) f.addEventListener(t, () => placeTip(f));
 }
 function closeTips() {
   for (const f of document.querySelectorAll(".field.open")) {
@@ -206,7 +226,7 @@ $("defaults").addEventListener("click", () => {
   settingsMessage("Default settings restored.");
 });
 $("settings-export").addEventListener("click", () => {
-  saveBlob(new Blob([exportSettings(settings, customCmd)], { type: "application/json" }), "pdf-cropping-settings.json");
+  saveBlob(new Blob([exportSettings(settings, customCmd)], { type: "application/json" }), "pdf-cropping-settings.json", "settings");
   settingsMessage("Settings saved to pdf-cropping-settings.json.");
 });
 $("settings-import").addEventListener("click", () => $("settings-file").click());
@@ -223,20 +243,31 @@ $("settings-file").addEventListener("change", async (e) => {
   }
 });
 
-/** Віддає файл на завантаження без постійного посилання. */
-function saveBlob(blob, filename) {
+/** Віддає файл на завантаження. Посилання живе до наступного файлу того ж роду: таймер міг би
+ *  забрати його, поки браузер (напр. Safari) ще питає, куди зберегти. */
+const savedUrls = new Map();
+function saveBlob(blob, filename, kind) {
+  if (savedUrls.has(kind)) URL.revokeObjectURL(savedUrls.get(kind));
   const url = URL.createObjectURL(blob);
+  savedUrls.set(kind, url);
   const a = el("a", { href: url, download: filename });
   document.body.append(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 // ---------------------------------------------------------------- воркер
+/**
+ * Воркер з рушієм обрізання. Відповідь завдання — те, що надіслав воркер, або одна з
+ * позначок exitCode: "engine" (воркер не запустився чи впав), "cancelled" (скасовано),
+ * "outdated" (сайт оновили в іншій вкладці, а нового воркера ця сторінка вже не запускає).
+ */
 class Cropper {
-  #worker = null; #ready = null; #jobs = 0; #next = 1; #pending = new Map();
+  #worker = null; #ready = null; #jobs = 0; #next = 1; #pending = new Map(); #recycle = false;
+  /** Сайт оновлено в іншій вкладці: модулі старої версії вже не в кеші, тож новий воркер
+   *  завантажив би код нової версії до сторінки старої. Поточний воркер працює далі. */
+  outdated = false;
   #start() {
-    const w = new Worker("worker.mjs", { type: "module" });
-    this.#jobs = 0;
+    const w = new Worker(scriptURL("worker.mjs"), { type: "module" });
+    this.#jobs = 0; this.#recycle = false;
     this.#ready = new Promise((resolve, reject) => {
       w.onmessage = ({ data }) => {
         if (data.ready) return resolve();
@@ -244,29 +275,48 @@ class Cropper {
         if (!job) return;
         if (data.progress) return job.onProgress?.(data.progress);
         this.#pending.delete(data.id); job.resolve(data);
+        // після винятку пам'ять WASM може бути в поганому стані: наступне завдання — у свіжому воркері
+        if (data.exitCode === "exception") this.#recycle = true;
       };
-      w.onerror = (e) => {
-        e.preventDefault?.();
-        reject(new Error(e.message || "The cropping engine failed to start."));
-        this.#fail(e.message || "The cropping engine stopped unexpectedly.");
-      };
+      const broken = (e) => { e.preventDefault?.(); reject(new Error("engine")); this.#stop(w, "engine"); };
+      w.onerror = broken;
+      w.onmessageerror = broken;
     });
+    this.#ready.catch(() => {});
     this.#worker = w;
   }
-  #fail(message) {
-    for (const job of this.#pending.values()) job.resolve({ done: true, exitCode: "exception", error: message, warnings: [] });
+  /** Зупиняє воркер; завдання, що ще чекали на нього, отримують позначку exitCode. */
+  #stop(w, exitCode) {
+    if (w !== this.#worker) return;
+    const jobs = [...this.#pending.values()];
     this.#pending.clear();
-    this.#worker?.terminate(); this.#worker = null;
+    w.terminate(); this.#worker = null;
+    for (const job of jobs) job.resolve({ done: true, exitCode, warnings: [] });
   }
-  /** Надсилає завдання воркеру; transfer — буфери, які передаються без копіювання. */
-  async run(message, transfer, onProgress) {
-    if (!this.#worker || (this.#jobs >= RESTART_EVERY && !this.#pending.size)) { this.#worker?.terminate(); this.#start(); }
-    await this.#ready;
+  /**
+   * Надсилає завдання воркеру; transfer — буфери, які передаються без копіювання.
+   * signal скасовує завдання: воркер зупиняється (інакше WASM не перервати).
+   */
+  run(message, transfer, { onProgress, signal } = {}) {
+    if (signal?.aborted) return Promise.resolve({ done: true, exitCode: "cancelled" });
+    const restart = !this.#worker || ((this.#jobs >= RESTART_EVERY || this.#recycle) && !this.#pending.size);
+    if (restart && this.outdated && !this.#worker) return Promise.resolve({ done: true, exitCode: "outdated" });
+    if (restart && !this.outdated) { this.#worker?.terminate(); this.#worker = null; this.#start(); }
+    // Завдання реєструється одразу, ще до готовності воркера: так інший виклик run не
+    // перезапустить воркер під ним, а повідомлення піде саме тому воркеру, що його чекає.
+    const w = this.#worker, id = this.#next++;
     this.#jobs++;
-    const id = this.#next++;
     return new Promise((resolve) => {
-      this.#pending.set(id, { resolve, onProgress });
-      this.#worker.postMessage({ ...message, id }, transfer);
+      const job = { onProgress, resolve: (data) => { signal?.removeEventListener("abort", cancel); resolve(data); } };
+      const cancel = () => {
+        if (this.#pending.get(id) !== job) return;
+        this.#pending.delete(id);
+        job.resolve({ done: true, exitCode: "cancelled" });
+        this.#stop(w, "engine");                     // інші завдання цього воркера (перегляд) теж зупинено
+      };
+      signal?.addEventListener("abort", cancel, { once: true });
+      this.#pending.set(id, job);
+      this.#ready.then(() => { if (this.#pending.get(id) === job) w.postMessage({ ...message, id }, transfer); }, () => {});
     });
   }
 }
@@ -278,10 +328,15 @@ const queue = [];
 let busy = false;
 let notice = "";                          // повідомлення про відкинуті файли
 
-function addFiles(files) {
-  const pdfs = [...files].filter(f => f.type === "application/pdf" || /\.pdf$/i.test(f.name) || f.type === "");
+/** Додає файли до черги. skipped — скільки перетягнутих елементів уже відкинуто (теки). */
+function addFiles(files, skipped = 0) {
+  const all = [...files];
+  const pdfs = all.filter(f => f.type === "application/pdf" || /\.pdf$/i.test(f.name) || f.type === "");
   for (const file of pdfs) { const row = makeRow(file); rows.push(row); queue.push(row); }
-  notice = files.length && !pdfs.length ? "Only PDF files can be cropped." : "";
+  const total = all.length + skipped, left = total - pdfs.length;
+  notice = !left ? "" : !pdfs.length ? "Only PDF files can be cropped."
+    : `${left} of ${total} items ${left === 1 ? "was" : "were"} skipped: only PDF files can be cropped.`;
+  if (notice) announce(notice);
   refreshFiles();
   pump();
 }
@@ -292,28 +347,38 @@ function makeRow(file) {
   row.meta = el("span", { className: "meta", textContent: fmtBytes(file.size) });
   row.status = el("span", { className: "status", textContent: "Waiting" });
   row.action = el("span", { className: "action" });
-  row.li = el("li", {}, el("span", { className: "file" }, row.name, row.meta, row.status), row.action);
+  row.li = el("li", { tabIndex: -1 }, el("span", { className: "file" }, row.name, row.meta, row.status), row.action);
   $("results").append(row.li);
   setActions(row);
   return row;
 }
 
-/** Кнопки рядка залежно від стану. */
+/** Кнопка з видимим текстом і доступною назвою, що містить ім'я файлу (у довгому списку
+ *  «Crop again» без імені не відрізнити). */
+const rowButton = (row, text, label, onClick, props) => {
+  const b = button(text, onClick, props);
+  b.setAttribute("aria-label", label);
+  return b;
+};
+
+/** Кнопки рядка залежно від стану. Якщо фокус був на кнопці рядка, він лишається в рядку. */
 function setActions(row, retry = false) {
-  const list = [];
+  const name = row.file.name, list = [];
   if (row.state === "done") {
     if (row.preview) list.push(row.preview.toggle);
     if (row.download) list.push(row.download);
-    list.push(button("Crop again", () => requeue([row])));
+    list.push(rowButton(row, "Crop again", `Crop again: ${name}`, () => requeue([row])));
   } else if (row.state === "failed" && retry) {
-    list.push(button("Try again", () => requeue([row]), { className: "retry" }));
+    list.push(rowButton(row, "Try again", `Try again: ${name}`, () => requeue([row]), { className: "retry" }));
   }
-  if (row.state !== "working") {
-    const b = button("Remove", () => removeRow(row), { className: "remove" });
-    b.setAttribute("aria-label", `Remove ${row.file.name} from the list`);
-    list.push(b);
+  if (row.state === "working") {
+    list.push(rowButton(row, "Cancel", `Cancel ${name}`, () => row.abort?.abort(), { className: "remove" }));
+  } else {
+    list.push(rowButton(row, "Remove", `Remove ${name} from the list`, () => removeRow(row), { className: "remove" }));
   }
+  const refocus = row.action.contains(document.activeElement);
   row.action.replaceChildren(...list);
+  if (refocus) (list[0] ?? row.li).focus();
 }
 
 function requeue(list) {
@@ -339,10 +404,15 @@ function reset(row) {
 
 function removeRow(row) {
   if (row.state === "working") return;
+  const i = rows.indexOf(row);
+  // фокус — на ту саму дію в сусідньому рядку (або на «Add PDFs», якщо список спорожнів)
+  const next = row.li.contains(document.activeElement) ? (rows[i + 1] ?? rows[i - 1]) : undefined;
   reset(row);
   const qi = queue.indexOf(row); if (qi >= 0) queue.splice(qi, 1);
-  rows.splice(rows.indexOf(row), 1);
+  rows.splice(i, 1);
   row.li.remove();
+  if (next) (next.action.querySelector(".remove") ?? next.li).focus();
+  else if (next === undefined && !rows.length && document.activeElement === document.body) $("add").focus();
   refreshFiles();
 }
 
@@ -352,11 +422,14 @@ async function pump() {
   while (queue.length) await process(queue.shift());
   busy = false;
   refreshFiles();
+  if (rows.length) announce(`All files finished. ${summaryText()}`);
+  if (updateWhenDone) applyUpdate?.();
 }
 
 async function process(row) {
   const { file, li, status } = row;
   row.state = "working"; li.className = "working";
+  row.abort = new AbortController();
   setActions(row);
   refreshFiles();
   if (file.size > MAX_BYTES) return fail(row, "Files larger than 1 GB can't be cropped in a browser.");
@@ -368,30 +441,50 @@ async function process(row) {
   const argv = currentArgv();
   row.key = formatArgs(argv);
   const bar = el("progress");
+  bar.setAttribute("aria-label", `Cropping ${file.name}`);
   status.textContent = "Reading the file…";
   li.append(bar);
-  let r;
+  let r, lastProgress = Date.now(), page = 0;
+  const stall = setInterval(() => {
+    if (Date.now() - lastProgress > STALL_MS)
+      status.textContent = `Still working${page ? ` on page ${page + 1}` : ""}… This file is taking a long time; you can cancel it.`;
+  }, 5000);
   try {
     const bytes = await file.arrayBuffer();
     status.textContent = "Cropping…";
-    r = await cropper.run({ bytes, argv: withPassword(argv, password), name: file.name }, [bytes], ({ page, pages }) => {
-      bar.max = pages; bar.value = page; row.pages = pages;
-      status.textContent = `Finding the content on page ${page} of ${pages}…`;
+    r = await cropper.run({ bytes, argv, name: file.name, password }, [bytes], {
+      signal: row.abort.signal,
+      onProgress: ({ page: p, pages }) => {
+        bar.max = pages; bar.value = p; row.pages = pages; page = p; lastProgress = Date.now();
+        status.textContent = `Finding the content on page ${p} of ${pages}…`;
+      },
     });
   } catch (e) {
     r = { exitCode: "exception", error: e.message, warnings: [] };
   }
+  clearInterval(stall);
   bar.remove();
+  row.abort = null;
 
   if (r.output) {
     const blob = new Blob([r.output], { type: "application/pdf" });
     addPreview(row, blob, password);
-    done(row, `Cropped in ${(r.ms / 1000).toFixed(1)} s.` + notes(r), blob, r.outputName, "Download", r.crc);
+    // -o "" у власних опціях дає порожнє ім'я: тоді — звичайне ім'я результату
+    const outName = r.outputName || file.name.replace(/(\.pdf)?$/i, "_cropped.pdf");
+    done(row, `Cropped in ${(r.ms / 1000).toFixed(1)} s.` + notes(r), blob, outName, "Download", r.crc);
     row.meta.textContent = `${row.pages ? `${row.pages} ${row.pages === 1 ? "page" : "pages"}, ` : ""}${fmtBytes(file.size)} → ${fmtBytes(blob.size)}`;
   } else if (r.cropDataText != null) {
     const bytes = new TextEncoder().encode(r.cropDataText);
     done(row, "Crop data written." + notes(r), new Blob([bytes], { type: "text/plain" }),
          file.name.replace(/\.pdf$/i, "") + "_cropdata.txt", "Download data", crc32(bytes));
+  } else if (r.exitCode === "cancelled") {
+    fail(row, "Cancelled.", true);
+  } else if (r.exitCode === "outdated") {
+    fail(row, "Not cropped: this page was updated in another tab. Reload the page to crop more files.");
+  } else if (r.exitCode === "engine") {
+    fail(row, "The cropping engine stopped unexpectedly. Try again; if it happens again, reload the page.", true);
+  } else if (r.exitCode === "exception" && MEMORY_ERROR.test(r.error ?? "")) {
+    fail(row, "Not cropped: the browser ran out of memory for this file. Close other tabs and try again, or try a smaller file.", true);
   } else if (r.reason === "password") {
     fail(row, password
       ? "The password is not correct for this file. Check it above and try again."
@@ -417,6 +510,7 @@ async function process(row) {
   refreshFiles();
 }
 
+const MEMORY_ERROR = /malloc|out of memory|allocation failed|Cannot enlarge memory|memory access out of bounds|Overly large image/i;
 const firstLine = (s) => (s ? String(s).split("\n")[0] : "");
 const notes = (r) => (r.warnings?.length ? ` Note: ${r.warnings[0]}` : "");
 
@@ -434,13 +528,24 @@ function fail(row, text, retry = false) {
   row.state = "failed"; row.li.className = "failed";
   row.status.textContent = text;
   setActions(row, retry);
+  announce(`${row.file.name}: ${text}`);
   refreshFiles();
+}
+
+/** Коротке повідомлення для програм читання з екрана (список файлів сам по собі не озвучується). */
+let announcing = [];
+function announce(text) {
+  // повідомлення одного кадру (напр. «скасовано» і підсумок черги) озвучуються разом, а не перекривають одне одне
+  if (!announcing.length) {
+    $("announce").textContent = "";
+    requestAnimationFrame(() => { $("announce").textContent = announcing.join(" "); announcing = []; });
+  }
+  announcing.push(text);
 }
 
 /** Панель інструментів, підсумок і позначки «обрізано з іншими налаштуваннями». */
 function refreshFiles() {
   const key = currentKey();
-  const count = (s) => rows.filter(r => r.state === s).length;
   const results = rows.filter(r => r.result);
   let stale = 0;
   for (const r of rows) {
@@ -454,15 +559,20 @@ function refreshFiles() {
   $("recrop").classList.toggle("primary", stale > 0);
   $("zip").disabled = results.length < 2;
   $("zip-label").textContent = results.length >= 2 ? `Download all as ZIP (${results.length} files)` : "Download all as ZIP";
+  if (!stale) $("zip-confirm").hidden = true;
   if (!rows.length) { $("summary").textContent = notice; return; }
+  let text = summaryText();
+  if (stale) text += ` The settings changed after ${stale === 1 ? "1 file was" : `${stale} files were`} cropped. Crop all again to apply them.`;
+  if (notice) text += ` ${notice}`;
+  $("summary").textContent = text;
+}
+function summaryText() {
+  const count = (s) => rows.filter(r => r.state === s).length;
   const parts = [];
   if (count("done")) parts.push(`${count("done")} cropped`);
   if (count("failed")) parts.push(`${count("failed")} not cropped`);
   if (count("waiting") + count("working")) parts.push(`${count("waiting") + count("working")} in progress`);
-  let text = `${rows.length} ${rows.length === 1 ? "file" : "files"}: ${parts.join(", ")}.`;
-  if (stale) text += ` The settings changed after ${stale === 1 ? "1 file was" : `${stale} files were`} cropped. Crop all again to apply them.`;
-  if (notice) text += ` ${notice}`;
-  $("summary").textContent = text;
+  return `${rows.length} ${rows.length === 1 ? "file" : "files"}: ${parts.join(", ")}.`;
 }
 
 $("add").addEventListener("click", () => $("file").click());
@@ -472,15 +582,27 @@ $("clear").addEventListener("click", () => {
   for (const row of [...rows]) if (row.state !== "working") removeRow(row);
   notice = ""; $("zip-status").textContent = "";
   refreshFiles();
+  if ($("clear").disabled) $("add").focus();             // кнопка стала недоступною: фокус не губимо
 });
-$("zip").addEventListener("click", () => {
+function downloadZip() {
+  $("zip-confirm").hidden = true;
   try {
-    saveBlob(makeZip(rows.filter(r => r.result).map(r => r.result)), "cropped-pdfs.zip");
+    saveBlob(makeZip(rows.filter(r => r.result).map(r => r.result)), "cropped-pdfs.zip", "zip");
     $("zip-status").textContent = "";
   } catch {
     $("zip-status").textContent = "These files are too large to put in one ZIP (4 GB at most). Download them one by one.";
   }
+}
+$("zip").addEventListener("click", () => {
+  // у ZIP потрапили б результати зі старими налаштуваннями: спершу спитати
+  const stale = rows.filter(r => r.result && r.li.classList.contains("stale")).length;
+  if (!stale) return downloadZip();
+  $("zip-confirm-text").textContent = `${stale === 1 ? "1 file was" : `${stale} files were`} cropped with older settings.`;
+  $("zip-confirm").hidden = false;
+  $("zip-anyway").focus();
 });
+$("zip-anyway").addEventListener("click", () => { downloadZip(); $("zip").focus(); });
+$("zip-recrop").addEventListener("click", () => { $("zip-confirm").hidden = true; requeue(rows); $("recrop").focus(); });
 
 // перетягування: на все вікно (щоб браузер не відкрив PDF замість сторінки)
 const drop = $("drop");
@@ -489,7 +611,20 @@ for (const t of ["dragleave", "drop"]) window.addEventListener(t, (e) => {
   e.preventDefault();
   if (t === "drop" || e.relatedTarget === null) drop.classList.remove("over");
 });
-window.addEventListener("drop", (e) => { if (e.dataTransfer?.files?.length) addFiles(e.dataTransfer.files); });
+window.addEventListener("drop", (e) => {
+  const dt = e.dataTransfer;
+  if (!dt?.files?.length) return;
+  // теки теж приходять як «файли» без типу: відкидаємо їх одразу, а не як пошкоджені PDF
+  const items = [...(dt.items ?? [])].filter(it => it.kind === "file");
+  if (!items.length || !items[0].webkitGetAsEntry) return addFiles(dt.files);
+  const files = [];
+  let folders = 0;
+  for (const it of items) {
+    if (it.webkitGetAsEntry()?.isDirectory) folders++;
+    else { const f = it.getAsFile(); if (f) files.push(f); }
+  }
+  addFiles(files, folders);
+});
 
 // ---------------------------------------------------------------- перегляд сторінок
 let previews = 0;
@@ -497,11 +632,12 @@ let previews = 0;
 function addPreview(row, output, password) {
   const box = el("div", { className: "preview", id: `preview-${++previews}`, hidden: true });
   let loaded = false;
-  const toggle = button("Show pages", () => {
+  const toggle = rowButton(row, "Show pages", `Show pages of ${row.file.name}`, () => {
     const open = box.hidden;
     box.hidden = !open;
     toggle.setAttribute("aria-expanded", String(open));
     toggle.textContent = open ? "Hide pages" : "Show pages";
+    toggle.setAttribute("aria-label", `${open ? "Hide" : "Show"} pages of ${row.file.name}`);
     if (open && !loaded) {
       loaded = true;
       box.append(el("p", { className: "hint", textContent: "The shaded part of each page is cut off. The dashed line is the new edge." }));
@@ -516,20 +652,39 @@ function addPreview(row, output, password) {
   row.preview = { box, toggle };
 }
 
-async function loadPages(row, output, password, box, thumbs, from) {
+async function loadPages(row, output, password, box, thumbs, from, focusFirst = false) {
   const wait = el("p", { className: "hint", textContent: "Drawing pages…" });
   box.append(wait);
-  const [input, out] = await Promise.all([row.file.arrayBuffer(), output.arrayBuffer()]);
-  const r = await cropper.run({ preview: true, input, output: out, password, from, count: PREVIEW_BATCH, size: PREVIEW_SIZE },
-                              [input, out]);
+  let r;
+  try {
+    const [input, out] = await Promise.all([row.file.arrayBuffer(), output.arrayBuffer()]);
+    r = await cropper.run({ preview: true, input, output: out, password, from, count: PREVIEW_BATCH, size: PREVIEW_SIZE },
+                          [input, out]);
+  } catch {
+    r = { error: "read" };                              // файл на диску змінився або зник
+  }
   wait.remove();
-  if (!box.isConnected) return;                       // рядок видалено або обрізано наново
-  if (r.error) { box.append(el("p", { className: "hint error", textContent: "These pages can't be shown here." })); return; }
-  for (const p of r.pages) thumbs.append(thumbnail(row, p));
+  if (!box.isConnected) return;                         // рядок видалено або обрізано наново
+  if (!r.pages) {
+    // воркер зупинено (скасування іншого файлу, збій) — можна спробувати ще; інакше сторінок не показати
+    const again = r.exitCode === "engine" || r.exitCode === "cancelled";
+    const msg = el("p", { className: "hint error", textContent: again ? "Drawing the pages stopped." : "These pages can't be shown here." });
+    box.append(msg);
+    if (again) {
+      const retry = button("Try again", () => { msg.remove(); retry.remove(); loadPages(row, output, password, box, thumbs, from, true); },
+                           { className: "more" });
+      box.append(retry);
+      if (focusFirst) retry.focus();
+    }
+    return;
+  }
+  const figs = r.pages.map(p => thumbnail(row, p));
+  thumbs.append(...figs);
+  if (focusFirst && figs[0]) figs[0].focus();           // «Show more» зникла: фокус на першу нову сторінку
   const next = from + r.pages.length;
   if (next < r.total) {
     const more = button(`Show more pages (${next} of ${r.total} shown)`, () => {
-      more.remove(); loadPages(row, output, password, box, thumbs, next);
+      more.remove(); loadPages(row, output, password, box, thumbs, next, true);
     }, { className: "more" });
     box.append(more);
   }
@@ -557,7 +712,7 @@ function thumbnail(row, { index, png, image: [ix, iy, iw, ih], cut, scale }) {
   );
   const pt = (v) => Math.round(v / scale);
   const size = `${pt(cx1 - cx0)} × ${pt(cy1 - cy0)} pt, was ${pt(iw)} × ${pt(ih)}`;
-  return el("figure", {}, svg,
+  return el("figure", { tabIndex: -1 }, svg,
     el("figcaption", {}, el("span", { textContent: `Page ${index + 1}` }), el("span", { className: "size", textContent: size })));
 }
 
@@ -566,27 +721,55 @@ showSettings();
 
 // ---------------------------------------------------------------- офлайн (service worker)
 // Новий воркер чекає, поки користувач сам перезавантажить сторінку: інакше сторінка старої
-// версії могла б підвантажити модулі нової посеред роботи.
+// версії могла б підвантажити модулі нової посеред роботи. Якщо оновлення застосували в іншій
+// вкладці, ця вкладка дізнається про це з controllerchange і теж пропонує перезавантаження.
+let applyUpdate = null, updateWhenDone = false, reloading = false;
+function offerUpdate(text, apply) {
+  applyUpdate = apply;
+  $("update-text").textContent = text;
+  $("update").hidden = false;
+  $("update-reload").onclick = () => {
+    if (busy || queue.length) {
+      updateWhenDone = true;
+      $("update-text").textContent = "The page will reload when the files have finished.";
+      return;
+    }
+    apply();
+  };
+}
+const reload = () => { reloading = true; location.reload(); };
+/** Версія service worker'а (через MessageChannel); null, якщо він не відповів. */
+const swVersion = (sw) => new Promise((resolve) => {
+  if (!sw) return resolve(null);
+  const ch = new MessageChannel();
+  ch.port1.onmessage = ({ data }) => resolve(data?.version ?? null);
+  sw.postMessage("version?", [ch.port2]);
+  setTimeout(() => resolve(null), 3000);
+});
 if ("serviceWorker" in navigator) {
-  navigator.serviceWorker.register("sw.js").then((reg) => {
-    const offerUpdate = (sw) => {
-      $("update").hidden = false;
-      $("update-reload").onclick = () => {
-        if (busy || queue.length) { $("update-text").textContent = "Reload when the files have finished."; return; }
-        navigator.serviceWorker.addEventListener("controllerchange", () => location.reload(), { once: true });
-        sw.postMessage("skip-waiting");
-      };
-    };
-    if (reg.waiting && navigator.serviceWorker.controller) offerUpdate(reg.waiting);
+  navigator.serviceWorker.register(scriptURL("sw.js")).then((reg) => {
+    const waiting = (sw) => offerUpdate("A new version of this page is ready.", () => {
+      reloading = true;
+      navigator.serviceWorker.addEventListener("controllerchange", () => location.reload(), { once: true });
+      sw.postMessage("skip-waiting");
+    });
+    if (reg.waiting && navigator.serviceWorker.controller) waiting(reg.waiting);
     reg.addEventListener("updatefound", () => {
       const sw = reg.installing;
       sw?.addEventListener("statechange", () => {
-        if (sw.state === "installed" && navigator.serviceWorker.controller) offerUpdate(sw);
+        if (sw.state === "installed" && navigator.serviceWorker.controller) waiting(sw);
       });
     });
   }).catch(() => { /* без офлайну сторінка однаково працює */ });
+  navigator.serviceWorker.addEventListener("controllerchange", async () => {
+    if (reloading) return;
+    const version = await swVersion(navigator.serviceWorker.controller);
+    if (!version || version === APP_VERSION || APP_VERSION === "dev") return;   // перше встановлення тієї ж версії
+    cropper.outdated = true;
+    offerUpdate("This page was updated in another tab. Reload to use the new version.", reload);
+  });
   navigator.serviceWorker.ready.then(() => { $("offline").hidden = false; });
 }
 
 // для автоматичних тестів
-window.__pdfCropping = { get busy() { return busy || queue.length > 0; } };
+window.__pdfCropping = { get busy() { return busy || queue.length > 0; }, version: APP_VERSION };

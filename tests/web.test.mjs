@@ -4,11 +4,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import { DEFAULTS, PRESETS, matchPreset, normalizeSettings, validateSettings, buildArgs, splitArgs, formatArgs, withPassword,
+import { DEFAULTS, PRESETS, matchPreset, normalizeSettings, validateSettings, buildArgs, splitArgs, formatArgs,
          exportSettings, importSettings } from "../src/web/options.mjs";
 import { uiCases } from "./ui_cases.mjs";
 import { crc32, makeZip, uniqueNames } from "../src/web/zip.mjs";
 import { parseArgs } from "../src/pdfcropmargins/argparse.mjs";
+import { crop } from "../src/pdfcropmargins/core.mjs";
+import * as mupdf from "mupdf";
 
 test("defaults reproduce the old container options (liboptions.py)", () => {
   assert.deepEqual(buildArgs(DEFAULTS), ["-s", "-u", "-cs", "-p4", "30", "3", "30", "3"]);
@@ -43,10 +45,17 @@ test("formatArgs round-trips through splitArgs", () => {
     assert.deepEqual(splitArgs(formatArgs(argv)), argv);
 });
 
-test("password goes as --password= so a leading dash is not an option", () => {
-  assert.deepEqual(withPassword(["-u"], ""), ["-u"]);
-  const argv = withPassword(["-u"], "-secret");
-  assert.equal(parseArgs(["f.pdf", ...argv]).args.password, "-secret");
+test("the password is passed beside argv and never shows up in option errors", () => {
+  const doc = new mupdf.PDFDocument();
+  doc.insertPage(-1, doc.addPage([0, 0, 200, 200], 0, doc.addObject({}), "0 g 50 50 100 100 re f"));
+  const locked = doc.saveToBuffer("encrypt=aes-256,user-password=-secret,owner-password=o").asUint8Array().slice();
+  const bad = crop(mupdf, locked, ["-p", "nope"], "f.pdf", { password: "-secret" });
+  assert.equal(bad.exitCode, 2);
+  assert.doesNotMatch(JSON.stringify(bad), /-secret/);
+  const ok = crop(mupdf, locked, ["-u"], "f.pdf", { password: "-secret" });     // пароль з дефісом — не опція
+  assert.equal(ok.exitCode, null, ok.error);
+  assert.ok(ok.output.length > 0);
+  assert.ok(!buildArgs(DEFAULTS).some(a => /password|^-pw$|^-x$|^-y$/.test(a)));
 });
 
 test("settings file round-trips, including custom options", () => {
@@ -123,8 +132,8 @@ test("every extra setting becomes the pdfCropMargins option it describes", () =>
   assert.equal(p({ pages: " 1-3, 7 " }).pages, "1-3,7");
   assert.equal(p({ pageRatio: "3 : 4" }).setPageRatios, "3:4");
   assert.deepEqual(p({ threshold: -100 }).threshold, [-100]);
-  assert.equal(p({ resolution: 150 }).resX, 150);
-  assert.equal(p({ resolution: 150 }).resY, 150);
+  // -x/-y на результат не впливають (розмір знаходиться за растром 72 dpi у будь-якому разі), тож у формі їх немає
+  assert.equal(normalizeSettings({ resolution: 300 }).resolution, undefined);
   assert.equal(p({ blurs: 2 }).numBlurs, 2);
   assert.equal(p({ smooths: 3 }).numSmooths, 3);
   assert.equal(p({ saveUndo: false }).noundosave, true);

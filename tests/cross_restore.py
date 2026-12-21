@@ -11,10 +11,15 @@ pymupdf.TOOLS.mupdf_display_errors(False); pymupdf.TOOLS.mupdf_display_warnings(
 
 CASES = ["u", "liboptions", "b_all", "p4_a", "noundo", "f_t_a"]
 
+def render(p):
+    # сторінка на мільярди пунктів (з пошкоджених даних відновлення) не рендериться — порівнюємо помилку
+    try: return hashlib.md5(p.get_pixmap(dpi=36).samples).hexdigest()
+    except Exception as e: return f"{type(e).__name__}: {e}"
+
 def sig(path):
     d = pymupdf.open(path)
     return [(d.xref_get_key(p.xref, "MediaBox"), d.xref_get_key(p.xref, "CropBox"), d.xref_get_key(p.xref, "Rotate"),
-             hashlib.md5(p.get_pixmap(dpi=36).samples).hexdigest()) for p in d]
+             render(p)) for p in d]
 
 if sys.argv[1] == "--check-js":
     d = sys.argv[2]; ok = bad = 0
@@ -31,12 +36,13 @@ os.makedirs(out, exist_ok=True)
 res = {}
 for case in CASES:
     for side in ["ref", "js"]:
-        for f in sorted(glob.glob(f"{e2e}/{side}/{case}/*.out.pdf")):
+        for f in sorted(glob.glob(f"{e2e}/{side}/{case}/*.out.pdf", include_hidden=True)):
             o = f"{out}/{case}.{side}.{os.path.basename(f)}"
             try:
                 crop([f, "-r", "-o", o], quiet=True); res[(case, side, os.path.basename(f))] = sig(o)
             except BaseException as e:
-                res[(case, side, os.path.basename(f))] = repr(e)
+                # не repr: у винятків SWIG там адреса об'єкта, різна щоразу
+                res[(case, side, os.path.basename(f))] = f"{type(e).__name__}: {e}"
 ok = bad = 0
 for (case, side, n), v in res.items():
     if side != "js": continue

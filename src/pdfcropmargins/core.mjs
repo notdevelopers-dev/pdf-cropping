@@ -18,7 +18,7 @@
 import { parseArgs, ArgError } from "./argparse.mjs";
 import { filter5x5, BLUR, SMOOTH_MORE, thresholdImage, getbbox } from "./pillow.mjs";
 import { f32, pyRound, pyRoundInt, pyRepr, pyListRepr, pyFloat, pyInt, pyIdx, pyMin, pyMax,
-         cmpTuple, PyError } from "./pyutil.mjs";
+         pySorted, cmpTuple, PyError } from "./pyutil.mjs";
 
 export const VERSION = "2.2.1";
 const PRODUCER_MODIFIER = " (Cropped by pdfCropMargins.)";
@@ -98,6 +98,12 @@ function pageOtherBox(pobj, key) {
   const mb = pageMediabox(pobj);
   return [r[0], mb[3] - r[3], r[2], mb[3] - r[1]];
 }
+/** pymupdf.Rect(list): util_make_rect приймає лише 4 числа (2 -> розпаковка float -> TypeError). */
+function pyRect(box) {
+  if (box.length === 4) return box;
+  if (box.length === 2) throw new PyError("TypeError", "'float' object is not iterable");
+  throw new PyError("AssertionError", "");
+}
 const BOXKEY = { mediabox: "MediaBox", cropbox: "CropBox", trimbox: "TrimBox", artbox: "ArtBox", bleedbox: "BleedBox" };
 
 /** pymupdf_routines.get_box */
@@ -108,6 +114,44 @@ function getBox(pobj, which) {
   return [b[0], b[1] + mb[1], b[2], b[3] + mb[1]];
 }
 
+// ---------------------------------------------------------------- xref_set_key
+/**
+ * PyMuPDF xref_set_key (JM_set_object_value) друкує весь об'єкт у текст і розбирає його знову.
+ * Для чисел це не безслідно: дійсне друкується без коми, якщо воно ціле (NaN і -0 як "0",
+ * ±inf як ±FLT_MAX), і тоді читається як ціле, а лексер MuPDF зводить ціле до int64 з
+ * переповненням. Тут ті самі зміни вносяться прямо в об'єкт (рядки, імена й посилання після
+ * такого кола не змінюються).
+ */
+function reparseNumbers(ctx, obj) {
+  const fix = (o) => {
+    if (!o.isReal() || o.isIndirect()) return null;
+    const tmp = ctx.doc.newArray(); tmp.push(o);
+    const text = tmp.toString().slice(1, -1);
+    if (!/^-?\d+$/.test(text)) return null;
+    const v = BigInt.asIntN(64, BigInt(text));
+    return v >= -0x80000000n && v <= 0x7fffffffn ? ctx.doc.newInteger(Number(v)) : int64Object(ctx, v);
+  };
+  const walk = (o) => {
+    if (o.isIndirect()) return;
+    if (o.isArray()) {
+      for (let i = 0; i < o.length; i++) { const c = o.get(i), n = fix(c); if (n) o.put(i, n); else walk(c); }
+    } else if (o.isDictionary()) {
+      const keys = []; o.forEach((v, k) => keys.push(k));
+      for (const k of keys) { const c = o.get(k), n = fix(c); if (n) o.put(k, n); else walk(c); }
+    }
+  };
+  walk(obj.isIndirect() ? obj.resolve() : obj);
+}
+/** Ціле поза int32 (mupdf.js newInteger приймає лише 32 біти): через розбір крихітного PDF. */
+function int64Object(ctx, v) {
+  const body = `1 0 obj\n[${v}]\nendobj\n`, head = "%PDF-1.7\n";
+  const xref = head.length + body.length;
+  const src = `${head}${body}xref\n0 2\n0000000000 65535 f \n${String(head.length).padStart(10, "0")} 00000 n \n` +
+              `trailer\n<</Size 2/Root 1 0 R>>\nstartxref\n${xref}\n%%EOF\n`;
+  const mini = ctx.mupdf.Document.openDocument(new TextEncoder().encode(src), "application/pdf").asPDF();
+  try { return ctx.doc.graftObject(mini.newIndirect(1, 0).resolve()).get(0); } finally { mini.destroy(); }
+}
+
 function realArray(doc, r) {
   const a = doc.newArray();
   for (const v of r) a.push(doc.newReal(f32(v)));
@@ -115,7 +159,7 @@ function realArray(doc, r) {
 }
 /** pymupdf_routines.set_box (з поведінкою PyMuPDF set_mediabox/_set_pagebox). */
 function setBox(ctx, pobj, which, box) {
-  let b = normalize(box);
+  let b = normalize(pyRect(box));
   if (which === "mediabox") {
     const r = b.map(f32);
     if (isEmpty(r) || isInfinite(r)) { ctx.warn(`The mediabox could not be written to page: bad rect`); return; }
@@ -132,18 +176,29 @@ function setBox(ctx, pobj, which, box) {
     ctx.warn(`The ${which} could not be written: ${BOXKEY[which]} not in MediaBox`); return;
   }
   pobj.put(BOXKEY[which], realArray(ctx.doc, r)); // "%g" у MuPDF = найкоротший float32
+  reparseNumbers(ctx, pobj);                        // запис через xref_set_key
 }
-function pageRotation(pobj) {
-  const o = pobj.getInheritable("Rotate");
-  let rot = o.isNull() || !o.isNumber() ? 0 : Math.trunc(o.asNumber());
-  while (rot < 0) rot += 360;
-  while (rot >= 360) rot -= 360;
+/**
+ * MuPDF pdf_to_int: ціле PDF — int64, зведене до C int (молодші 32 біти); дійсне —
+ * (int)floorf(f + 0.5f), а поза межами int на x86 це INT_MIN. Решта типів -> 0.
+ */
+const INT_MIN = -0x80000000;
+function pdfToInt(o) {
+  if (o.isInteger()) return Number(BigInt.asIntN(32, BigInt(o.resolve().toString())));
+  if (o.isReal()) {
+    const v = Math.floor(f32(f32(o.asNumber()) + 0.5));
+    return v >= INT_MIN && v <= 0x7fffffff ? v : INT_MIN;
+  }
+  return 0;
+}
+/** PyMuPDF JM_norm_rotation (цикли while замінено остачею: для цілих це те саме). */
+function normRotation(rot) {
+  rot = ((rot % 360) + 360) % 360;
   return rot % 90 !== 0 ? 0 : rot;
 }
-const setRotation = (pobj, rot) => {
-  while (rot < 0) rot += 360; while (rot >= 360) rot -= 360;
-  pobj.put("Rotate", rot % 90 !== 0 ? 0 : rot);
-};
+/** PyMuPDF page.rotation = JM_page_rotation */
+const pageRotation = (pobj) => normRotation(pdfToInt(pobj.getInheritable("Rotate")));
+const setRotation = (pobj, rot) => pobj.put("Rotate", normRotation(rot));
 
 /** pymupdf_routines.mod_box_for_rotation */
 function modBoxForRotation(box, angle, undo = false) {
@@ -167,21 +222,37 @@ function pdfStrBytes(s) {
 }
 function infoDict(doc) {
   const ref = doc.getTrailer().get("Info");
-  return ref.isIndirect() ? ref : null;
+  if (!ref.isIndirect()) return null;
+  // PyMuPDF xref_get_keys / xref_set_key: номер поза таблицею xref -> ValueError
+  if (ref.asIndirect() < 1 || ref.asIndirect() >= doc.countObjects()) throw new PyError("ValueError", "bad xref");
+  return ref;
+}
+/** Словник /Info; об'єкт, що не є словником (або відсутній), читається як порожній. */
+function infoValues(info) {
+  const d = info.resolve();
+  return d.isDictionary() ? d : null;
 }
 /** PyMuPDF Document.set_metadata */
-function setMetadata(doc, m) {
+function setMetadata(ctx, m) {
+  const doc = ctx.doc;
   const keymap = [["title", "Title"], ["author", "Author"], ["subject", "Subject"], ["keywords", "Keywords"],
     ["creator", "Creator"], ["producer", "Producer"], ["creationDate", "CreationDate"], ["modDate", "ModDate"],
     ["trapped", "Trapped"]];
   let info = infoDict(doc);
-  if (!info) { info = doc.addObject(doc.newDictionary()); doc.getTrailer().put("Info", info); }
+  if (!info) {
+    info = doc.addObject(doc.newDictionary());
+    doc.getTrailer().put("Info", info);
+    reparseNumbers(ctx, doc.getTrailer());        // xref_set_key(-1, "Info", ...)
+  }
   const d = info.resolve();
+  // Посилання на відсутній об'єкт: mupdf.js повертає тут порожню обгортку, MuPDF у PyMuPDF — помилку.
+  if (d.isNull()) throw new Error("not a dict (null)");
   for (const [k, pk] of keymap) {
     const val = m[k];
     if (!val || val === "none" || val === "null") d.put(pk, doc.newNull());
     else d.put(pk, doc.newByteString(pdfStrBytes(val)));
   }
+  reparseNumbers(ctx, d);                         // кожен ключ — через xref_set_key
 }
 function getStandardMetadata(doc) {
   const g = (k) => doc.getMetaData(k) ?? "";
@@ -193,16 +264,27 @@ function getStandardMetadata(doc) {
 function getXmlMetadataValue(doc, key) {
   const info = infoDict(doc);
   if (!info) return [null, false, false];
-  const o = info.resolve().get(key);
-  if (o.isNull() && !hasKey(info.resolve(), key)) return [null, true, false];
-  return [o.isNull() ? "null" : o.isString() ? o.asString() : o.toString(), true, true];
+  const d = infoValues(info);
+  if (!d || !hasKey(d, key)) return [null, true, false];
+  const o = d.get(key);
+  return [xrefKeyText(o), true, true];
+}
+/** Текст значення, як його дає PyMuPDF Document.xref_get_key (посилання не розкриваються). */
+function xrefKeyText(o) {
+  if (o.isIndirect()) return `${o.asIndirect()} 0 R`;
+  if (o.isNull()) return "null";
+  if (o.isInteger()) return String(pdfToInt(o));
+  if (o.isString()) return o.asString();
+  return o.toString();
 }
 function hasKey(dict, key) { let f = false; dict.forEach((v, k) => { if (k === key) f = true; }); return f; }
-function setXmlMetadataItem(doc, key, str) {
+function setXmlMetadataItem(ctx, key, str) {
+  const doc = ctx.doc;
   const info = infoDict(doc);
   if (!info) throw new PyError("ValueError", "PDF has no metadata, cannot set XML metadata.");
   // get_pdf_str("null") -> рядок (null), не PDF-null: так робить і оригінал
   info.resolve().put(key, doc.newByteString(pdfStrBytes(str)));
+  reparseNumbers(ctx, info);
 }
 const serializeBoxlist = (l) => "[" + l.map(pyListRepr).join(", ") + "]";
 function deserializeBoxlist(s) {
@@ -256,14 +338,20 @@ function processArgs(args, ctx) {
 
 /** main_pdfCropMargins.generate_output_filepath (лише ім'я файлу). */
 export function outputFileName(args, inName, isCropped = true) {
-  if (args.outfile?.length) return args.outfile[0].split(/[\\/]/).pop();
+  if (args.outfile?.length) return basename(args.outfile[0]);
   const fix = isCropped ? args.stringCropped : args.stringUncropped;
-  const base = inName.split(/[\\/]/).pop();
-  const dot = base.lastIndexOf(".");
-  let stem = dot > 0 ? base.slice(0, dot) : base, ext = dot > 0 ? base.slice(dot) : "";
+  let [stem, ext] = splitext(basename(inName));
   if (ext !== ".pdf" && ext !== ".PDF") ext += ".pdf";
   const sep = args.stringSeparator;
   return args.usePrefix ? fix + sep + stem + ext : stem + sep + fix + ext;
+}
+
+/** posixpath.basename і posixpath.splitext (еталон — pdfCropMargins під POSIX). */
+const basename = (p) => p.slice(p.lastIndexOf("/") + 1);
+function splitext(p) {
+  const dot = p.lastIndexOf("."), sep = p.lastIndexOf("/");
+  if (dot > sep) for (let i = sep + 1; i < dot; i++) if (p[i] !== ".") return [p.slice(0, dot), p.slice(dot)];
+  return [p, ""];
 }
 
 function parsePageRangeSpecifiers(spec, numPages) {
@@ -274,7 +362,8 @@ function parsePageRangeSpecifiers(spec, numPages) {
     else {
       const l = pyInt(sp[0]) - 1, r = pyInt(sp[1]);
       if (l >= r) throw new PyError("ValueError", "bad range");
-      for (let p = l; p < r; p++) set.add(p);
+      // Перетин із наявними сторінками все одно відкидає решту: не перебираємо мільйони номерів.
+      for (let p = Math.max(l, 0), end = Math.min(r, numPages); p < end; p++) set.add(p);
     }
   }
   const res = new Set([...set].filter(p => p >= 0 && p < numPages));
@@ -302,7 +391,7 @@ function calculateCropList(args, fullPageBoxList, bboxList, angleList, pageNumsT
     let same;
     if (args.samePageSize) {
       const sel = [...pageNumsToCrop].sort((a, b) => a - b);
-      const lists = [0, 1, 2, 3].map(m => sel.map(pg => fullPageBoxList[pg][m]).sort((a, b) => (m < 2 ? a - b : b - a)));
+      const lists = [0, 1, 2, 3].map(m => pySorted(sel.map(pg => fullPageBoxList[pg][m]), m >= 2));
       same = lists.map(l => pyIdx(l, orderN));
     } else same = args.setSamePageSize.map(Number);
     let sameList = range.map(() => same);
@@ -461,15 +550,64 @@ function calculateCropList(args, fullPageBoxList, bboxList, angleList, pageNumsT
 }
 
 // ---------------------------------------------------------------- bounding boxes
+/** Pillow Image.MAX_IMAGE_PIXELS: Image.open відмовляє, якщо пікселів більше вдвічі. */
+const PILLOW_MAX_PIXELS = Math.trunc(1024 * 1024 * 1024 / 4 / 3);
+/** Растр у сірому, більший за це, MuPDF не створює ("Overly large image"). */
+const MUPDF_MAX_PIXMAP = 2 ** 30;
+/** Розмір растру за fz_round_rect для меж сторінки (одинична матриця; межі ±2^24). */
+function pixmapSize(b) {
+  const e = f32(0.001), lim = (v) => Math.min(Math.max(v, -0x1000000), 0x1000000);
+  return [lim(Math.ceil(f32(b[2] - e))) - lim(Math.floor(f32(b[0] + e))),
+          lim(Math.ceil(f32(b[3] - e))) - lim(Math.floor(f32(b[1] + e)))];
+}
+/**
+ * Оригінал спершу малює всі сторінки (тут MuPDF може відмовити: "Overly large image"), а потім
+ * відкриває кожен растр у Pillow, який відкидає надто великі. Порядок помилок той самий, але
+ * без виділення сотень мегабайтів під растр, який Pillow однаково не прийме.
+ */
+function checkImageSizes(mupdf, doc, n) {
+  let bomb = null;
+  for (let i = 0; i < n; i++) {
+    const page = doc.loadPage(i);
+    try {
+      const [w, h] = pixmapSize(page.getBounds());
+      if (w * h > MUPDF_MAX_PIXMAP) renderGray(mupdf, page);       // кине помилку MuPDF
+      const pixels = Math.max(1, w) * Math.max(1, h);
+      if (bomb === null && pixels > 2 * PILLOW_MAX_PIXELS) bomb = pixels;
+    } finally { page.destroy(); }
+  }
+  if (bomb !== null) throw new PyError("DecompressionBombError",
+    `Image size (${bomb} pixels) exceeds limit of ${2 * PILLOW_MAX_PIXELS} pixels, could be decompression bomb DOS attack.`);
+}
 function renderGray(mupdf, page) {
   const dl = page.toDisplayList(true);              // page.get_displaylist(annots=True)
-  const pix = dl.toPixmap(mupdf.Matrix.identity, mupdf.ColorSpace.DeviceGray, false);
-  const w = pix.getWidth(), h = pix.getHeight(), stride = pix.getStride();
-  const src = pix.getPixels();
-  const data = new Uint8Array(w * h);
-  for (let y = 0; y < h; y++) data.set(src.subarray(y * stride, y * stride + w), y * w);
-  pix.destroy?.(); dl.destroy?.();
-  return { width: w, height: h, data };
+  let pix;
+  try {
+    pix = dl.toPixmap(mupdf.Matrix.identity, mupdf.ColorSpace.DeviceGray, false);
+    const w = pix.getWidth(), h = pix.getHeight(), stride = pix.getStride();
+    const src = pix.getPixels();
+    const data = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) data.set(src.subarray(y * stride, y * stride + w), y * w);
+    return { width: w, height: h, data };
+  } finally {
+    pix?.destroy(); dl.destroy();
+  }
+}
+
+/** PyMuPDF Document.save -> JM_ensure_identity: без /ID у trailer додає [rnd rnd] (16 випадкових байтів). */
+function ensureIdentity(doc) {
+  const trailer = doc.getTrailer();
+  if (hasKey(trailer, "ID")) return;
+  const rnd = [...crypto.getRandomValues(new Uint8Array(16))];
+  const id = doc.newArray();
+  id.push(doc.newByteString(rnd)); id.push(doc.newByteString(rnd));
+  trailer.put("ID", id);
+}
+
+/** Копія збереженого документа; буфер MuPDF звільняється одразу. */
+function saveCopy(doc) {
+  const buf = doc.saveToBuffer("encrypt=none");
+  try { return buf.asUint8Array().slice(); } finally { buf.destroy(); }
 }
 
 /** calculate_bounding_boxes.calculate_bounding_box_from_image */
@@ -495,23 +633,27 @@ function bboxFromImage(im, mediabox) {
  * @returns {{exitCode, output: Uint8Array|null, outputName, cropList, bboxList,
  *            deltaPageNums, cropDataText, warnings, error, reason ("password" | null)}}
  */
-export function crop(mupdf, bytes, argv, inName = "input.pdf", { onProgress } = {}) {
+export function crop(mupdf, bytes, argv, inName = "input.pdf", { onProgress, password, argvHasInput = false } = {}) {
   const res = { exitCode: null, output: null, outputName: null, cropList: null, bboxList: null,
                 deltaPageNums: null, cropDataText: null, warnings: [], error: null, reason: null };
   const ctx = { warn: (m) => res.warnings.push(m), doc: null };
   try {
-    const parsed = parseArgs([inName.startsWith("-") ? "./" + inName : inName, ...argv]);
+    // argvHasInput: argv уже містить ім'я файлу (командний рядок, як у pdfCropMargins).
+    const parsed = parseArgs(argvHasInput ? argv : [inName.startsWith("-") ? "./" + inName : inName, ...argv]);
     if (parsed.exit0) { res.exitCode = 0; return res; }
     const args = parsed.args;
+    // Пароль передається окремо від argv: так він не потрапить у текст помилки розбору опцій.
+    if (password) args.password = password;
     processArgs(args, ctx);
     res.outputName = outputFileName(args, inName);
     Object.assign(res, processPdf(mupdf, bytes, args, ctx, onProgress));
   } catch (e) {
     if (e instanceof CropExit) { res.exitCode = e.exitCode; res.error = e.exitCode ? e.message : null; res.reason = e.reason ?? null; }
     else if (e instanceof ArgError) { res.exitCode = 2; res.error = e.message; }
-    else { res.exitCode = "exception"; res.error = e instanceof PyError ? e.message : String(e && e.stack || e); }
+    else { res.exitCode = "exception"; res.error = e instanceof PyError ? e.message : `${e?.name ?? "Error"}: ${e?.message ?? e}`; }
+    if (ctx.cropDataText != null) res.cropDataText ??= ctx.cropDataText;   // файл -wcdf уже створено
   } finally {
-    try { ctx.doc?.destroy?.(); } catch {}
+    try { ctx.doc?.destroy(); } catch {}
   }
   return res;
 }
@@ -522,7 +664,7 @@ function processPdf(mupdf, bytes, args, ctx, onProgress) {
   try { doc = mupdf.Document.openDocument(bytes, "application/pdf").asPDF(); }
   catch (e) { throw new CropExit(1, "The PyMuPDF program could not read the document."); }
   if (!doc) throw new CropExit(1, "Not a PDF");
-  ctx.doc = doc;
+  ctx.doc = doc; ctx.mupdf = mupdf;
   if (doc.needsPassword()) {
     const code = doc.authenticatePassword(args.password ?? "");
     if (!code) throw Object.assign(new CropExit(1, args.password != null
@@ -541,6 +683,7 @@ function processPdf(mupdf, bytes, args, ctx, onProgress) {
   let already;
   const [restoreVal, , restoreHasKey] = getXmlMetadataValue(doc, RESTORE_METADATA_KEY);
   const oldProducer = metadataInfo.producer;
+  if (restoreHasKey && restoreVal === "") throw new PyError("IndexError", "string index out of range");
   if (restoreHasKey && restoreVal[0] === "[") already = ">=2.0";
   else if (oldProducer && oldProducer.endsWith(PRODUCER_MODIFIER)) {
     already = "<2.0";
@@ -549,12 +692,12 @@ function processPdf(mupdf, bytes, args, ctx, onProgress) {
     metadataInfo.producer = metadataInfo.producer + PRODUCER_MODIFIER_2;
     already = false;
   }
-  setMetadata(doc, metadataInfo);
+  setMetadata(ctx, metadataInfo);
 
   if (!args.noundosave && (already === "<2.0" || !already)) {
     const saved = already === "<2.0" ? originalArtbox
       : pages.map((p, i) => intersectPdfBoxes(originalMediabox[i], originalCropbox[i]));
-    setXmlMetadataItem(doc, RESTORE_METADATA_KEY, serializeBoxlist(saved));
+    setXmlMetadataItem(ctx, RESTORE_METADATA_KEY, serializeBoxlist(saved));
   }
   if (args.prevCropped) throw new CropExit(already ? 0 : 1);
 
@@ -587,22 +730,23 @@ function processPdf(mupdf, bytes, args, ctx, onProgress) {
   let bboxList = null, cropList = null, deltaPageNums = ["N/A", "N/A", "N/A", "N/A"];
   if (!args.restore) {
     // тимчасовий документ лише для рендеру (як save_document + повторне відкриття)
-    const tmpBuf = doc.saveToBuffer("encrypt=none").asUint8Array().slice();
-    const tmp = mupdf.Document.openDocument(tmpBuf, "application/pdf");
-    const threshold0 = args.threshold[0];
-    const dark = threshold0 < 0, threshold = Math.abs(threshold0);
-    bboxList = [];
-    for (let i = 0; i < n; i++) {
-      const page = tmp.loadPage(i);
-      let im = renderGray(mupdf, page);
-      for (let k = 0; k < args.numBlurs; k++) im = filter5x5(im, BLUR);
-      for (let k = 0; k < args.numSmooths; k++) im = filter5x5(im, SMOOTH_MORE);
-      im = thresholdImage(im, threshold, dark);
-      bboxList.push(bboxFromImage(im, getBox(pages[i], "mediabox")));
-      page.destroy?.();
-      onProgress?.(i + 1, n);
-    }
-    tmp.destroy?.();
+    const tmp = mupdf.Document.openDocument(saveCopy(doc), "application/pdf");
+    try {
+      const threshold0 = args.threshold[0];
+      const dark = threshold0 < 0, threshold = Math.abs(threshold0);
+      bboxList = [];
+      checkImageSizes(mupdf, tmp, n);
+      for (let i = 0; i < n; i++) {
+        const page = tmp.loadPage(i);
+        let im;
+        try { im = renderGray(mupdf, page); } finally { page.destroy(); }
+        for (let k = 0; k < args.numBlurs; k++) im = filter5x5(im, BLUR);
+        for (let k = 0; k < args.numSmooths; k++) im = filter5x5(im, SMOOTH_MORE);
+        im = thresholdImage(im, threshold, dark);
+        bboxList.push(bboxFromImage(im, getBox(pages[i], "mediabox")));
+        onProgress?.(i + 1, n);
+      }
+    } finally { tmp.destroy(); }
     bboxList = bboxList.map((b, i) => {
       const f = fullPageBoxList[i];
       return [b[0] + f[0], b[1] + f[1], b[2] + f[0], b[3] + f[1]];
@@ -615,11 +759,11 @@ function processPdf(mupdf, bytes, args, ctx, onProgress) {
     if (!already) ctx.warn("Document was not previously cropped by pdfCropMargins; ignoring the restore operation.");
     else {
       // Python відкриває файл -wcdf ще до перевірок: при помилці лишається порожній файл.
-      if (args.writeCropDataToFile) cropDataText = "";
+      if (args.writeCropDataToFile) cropDataText = ctx.cropDataText = "";
       let savedList = null;
       if (already === ">=2.0") {
         savedList = deserializeBoxlist(getXmlMetadataValue(doc, RESTORE_METADATA_KEY)[0]);
-        if (!savedList) { ctx.warn("Could not deserialize the restore data; deleting it."); setXmlMetadataItem(doc, RESTORE_METADATA_KEY, "null"); }
+        if (!savedList) { ctx.warn("Could not deserialize the restore data; deleting it."); setXmlMetadataItem(ctx, RESTORE_METADATA_KEY, "null"); }
       } else savedList = originalArtbox;
       if (!savedList || savedList.length !== n) ctx.warn("Restore data page count mismatch; restore ignored.");
       else {
@@ -630,7 +774,7 @@ function processPdf(mupdf, bytes, args, ctx, onProgress) {
           setBox(ctx, p, "cropbox", savedList[i]);
           lines.push(`\t${i + 1}\t ${already === "<2.0" ? "Rect(" + savedList[i].map(pyRepr).join(", ") + ")" : pyListRepr(savedList[i])}`);
         });
-        setXmlMetadataItem(doc, RESTORE_METADATA_KEY, "null");
+        setXmlMetadataItem(ctx, RESTORE_METADATA_KEY, "null");
         if (args.writeCropDataToFile) {
           return { exitCode: 0, output: null, cropDataText: lines.map(l => l + "\n").join(""), bboxList, cropList, deltaPageNums };
         }
@@ -656,6 +800,7 @@ function processPdf(mupdf, bytes, args, ctx, onProgress) {
       return { exitCode: 0, output: null, cropDataText: lines.map(l => l + "\n").join(""), bboxList, cropList, deltaPageNums };
   }
 
-  const output = doc.saveToBuffer("encrypt=none").asUint8Array().slice();
+  ensureIdentity(doc);
+  const output = saveCopy(doc);
   return { exitCode: null, output, bboxList, cropList, deltaPageNums, cropDataText };
 }

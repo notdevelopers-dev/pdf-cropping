@@ -21,7 +21,7 @@ Each file is cropped as soon as it is added.
 - **Settings** (left panel) are the pdfCropMargins options with plain names: the share of each margin
   to keep, extra trimming and edges to ignore in points, cropping all pages alike, odd and even pages
   separately, centering, which pages to crop, a fixed page shape, how white is detected (threshold,
-  resolution, smoothing for scans), undoing an earlier crop, and keeping undo information.
+  smoothing for scans), undoing an earlier crop, and keeping undo information.
   Every setting explains itself on hover or with its **?** button. **Presets** set common combinations.
   *Command line* shows the matching pdfCropMargins options and accepts any other option, except
   the ones that need Ghostscript or pdftoppm.
@@ -29,11 +29,15 @@ Each file is cropped as soon as it is added.
   between browsers or share them, and **Restore defaults** goes back to the original options.
 - Each file in the list has **Show pages** (every page of the original with the part that is cut off
   shaded and the new edge dashed, with the page size before and after), **Download**, **Crop again**
-  and **Remove**. When the settings change, older results are marked, and **Crop all again** applies the
-  new settings to every file. **Download all as ZIP** saves every result at once.
+  and **Remove**; a file that is still being cropped has **Cancel**. When the settings change, older
+  results are marked, and **Crop all again** applies the new settings to every file. **Download all as ZIP**
+  saves every result at once, and asks first if some results were made with older settings.
 - Password-protected PDFs use the password field above the list; it is used for that file only and never stored.
 - After the first visit the page also works offline, and browsers that support it offer to install
-  it as an app. When a new version is published, the page offers to reload once the open tab is idle.
+  it as an app. When a new version is published, the page offers to reload, and reloads once the files in
+  progress have finished. Other open tabs of the old version are told to reload too.
+- The page works with the keyboard and screen readers: a skip link, visible focus, announcements of
+  finished and failed files, and Windows high-contrast mode.
 
 ## Development
 
@@ -56,10 +60,12 @@ change to the site becomes a new offline version. After changing `src/web/icon.s
 The same port works in Node.js:
 
 ```sh
-node bin/cli.mjs input.pdf -p 10 -u -s      # writes input_cropped.pdf
+node bin/cli.mjs -p 10 -u -s input.pdf      # writes input_cropped.pdf
+node bin/cli.mjs -h                         # usage: pdf-crop [pdfCropMargins options] FILE.pdf
 ```
 
-The exit code and the output file name follow pdfCropMargins.
+The options, the exit codes and the output file name follow pdfCropMargins: `-o` takes a file or a
+directory, an existing output file is kept with `-nc`, and the input is never overwritten.
 
 ## Tests
 
@@ -78,9 +84,9 @@ npm test
 | `test:web` | every setting and the option it produces, presets, settings files, command-line parsing and the ZIP writer (checked with Python's `zipfile`) |
 | `test:corpus` | builds the test PDFs into `tests/work/` |
 | `test:unit` | argument parsing, rounding and image filters against Python, value by value |
-| `test:e2e` | 93 option sets × the test PDFs, including the presets and setting combinations of the website (`tests/ui_cases.mjs`): output files, crop data, warnings and exit codes |
+| `test:e2e` | 97 option sets × the test PDFs and the edge-case files (broken page boxes, odd `/Rotate` and `/Info` values, damaged undo data, pages too large to render), including the presets and setting combinations of the website (`tests/ui_cases.mjs`): output files, crop data, warnings and exit codes |
 | `test:restore` | restoring files cropped by the other implementation, both ways |
-| `test:browser` | the built site in Chromium: same bytes as Node, passwords, errors, presets, explanations, extra settings, cropping again, page previews, ZIP, settings files, offline use and updates, no network requests |
+| `test:browser` | the built site in Chromium: same bytes as Node, passwords, errors, presets, explanations, extra settings, cropping again, page previews, ZIP, skipped non-PDFs, keyboard focus, cancelling, a crashed engine, settings files, offline use, updates in this and other tabs, no network requests |
 
 `test:e2e` also takes your own files: put them in `tests/work/corpus/` after `test:corpus`.
 
@@ -93,8 +99,9 @@ set Source to **GitHub Actions** once.
 ## Accuracy
 
 Against pdfCropMargins 2.2.1 on Python 3.12.13 (the version in the original image):
-all end-to-end cases are identical (1860 on the test PDFs, plus the cases on real documents), 30,915 of 30,915 unit values,
-and 114 of 114 cross-restore checks. Details and the research behind the port are in
+all 4757 end-to-end results are identical (2900 output PDFs, compared byte for byte apart from the random
+`/ID`), 31,757 of 31,757 unit values, and 486 of 486 cross-restore checks. The original uses MuPDF 1.28.7
+inside PyMuPDF; mupdf.js is not published for 1.28.7, so the site uses 1.28.6, which gave the same results. Details and the research behind the port are in
 [docs/static-site-research.md](docs/static-site-research.md) (Ukrainian).
 
 ## License
@@ -103,7 +110,8 @@ Copyright (C) 2026 Oleh
 
 This program is free software: you can redistribute it and/or modify it under the terms
 of the GNU Affero General Public License as published by the Free Software Foundation,
-either version 3 of the License, or (at your option) any later version. See `LICENSE`.
+either version 3 of the License, or (at your option) any later version. See `LICENSE`
+(published on the site as `LICENSE.txt`).
 
 Files derived from [pdfCropMargins](https://github.com/abarker/pdfCropMargins) remain under
 GPL-3.0-or-later (see their headers and `THIRD_PARTY_NOTICES.md`).

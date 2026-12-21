@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types app">
+<meta name="app-version" content="dev">
 <meta name="referrer" content="no-referrer">
 <meta name="description" content="Trim the white space around the pages of a PDF. Runs in your browser; files are never uploaded.">
 <title>Crop PDF margins</title>
@@ -16,6 +17,7 @@
 <script type="module" src="app.mjs"></script>
 </head>
 <body>
+<a class="skip" href="#work">Skip to files</a>
 <header class="topbar">
   <div class="brand">
     <img src="icon.svg" alt="" width="28" height="28">
@@ -27,15 +29,18 @@
     <a href="https://github.com/notdevelopers-dev/pdf-cropping">Source code</a>
   </div>
 </header>
-<div class="update" id="update" role="status" hidden>
+<div class="update" id="update" hidden>
   <span id="update-text">A new version of this page is ready.</span>
   <button type="button" id="update-reload">Reload</button>
 </div>
 
 <div class="app">
-  <aside class="panel" id="settings" aria-labelledby="settings-title">
+  <aside class="panel" id="settings" aria-labelledby="settings-title" tabindex="-1">
     <div class="panel-head">
-      <h2 id="settings-title">Settings</h2>
+      <div class="panel-title">
+        <h2 id="settings-title">Settings</h2>
+        <a class="jump" href="#work">Back to files</a>
+      </div>
       <div class="presets" role="group" aria-label="Presets">
         <span class="field">
           <button type="button" data-preset="default" aria-describedby="tip-p-default">Default</button>
@@ -179,15 +184,6 @@
         <span class="tip" role="tooltip" id="tip-threshold">Pixels lighter than this level (0 black to 255 white, default 191) count as blank paper. Lower it for scans with grey paper. For light text on a dark page, enter a negative number.</span>
       </div>
       <div class="field row">
-        <label for="o-res">Detail</label>
-        <select id="o-res" data-key="resolution" aria-describedby="tip-res">
-          <option value="72">72 dpi</option>
-          <option value="150">150 dpi</option>
-          <option value="300">300 dpi</option>
-        </select>
-        <span class="tip" role="tooltip" id="tip-res">Resolution used to find the content. Higher values find small marks more exactly but take longer and use more memory.</span>
-      </div>
-      <div class="field row">
         <label for="o-smooths">Smoothing passes</label>
         <input id="o-smooths" data-key="smooths" type="number" min="0" max="10" step="1" inputmode="numeric" aria-describedby="tip-smooths">
         <span class="tip" role="tooltip" id="tip-smooths">For noisy scans: smooth the page image this many times before looking for content, so specks are not taken for text.</span>
@@ -234,7 +230,7 @@
     </div>
   </aside>
 
-  <main class="work" id="work" aria-labelledby="files-title">
+  <main class="work" id="work" aria-labelledby="files-title" tabindex="-1">
     <h2 id="files-title" class="visually-hidden">Files</h2>
     <div class="toolbar">
       <button type="button" class="primary" id="add">
@@ -244,14 +240,21 @@
       <button type="button" id="zip" disabled>
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8M4.5 6.5 8 10l3.5-3.5M2.5 13.5h11"/></svg><span id="zip-label">Download all as ZIP</span></button>
       <button type="button" id="clear" disabled>Clear list</button>
+      <a class="jump" href="#settings">Settings</a>
       <label class="password">
         <span>Password</span>
         <input type="password" id="password" autocomplete="off" placeholder="Only for protected PDFs">
       </label>
     </div>
-    <p class="summary" id="summary" aria-live="polite"></p>
-    <p class="zip-status" id="zip-status" aria-live="polite"></p>
-    <ol class="results" id="results" aria-live="polite"></ol>
+    <p class="summary" id="summary"></p>
+    <p class="visually-hidden" id="announce" role="status"></p>
+    <div class="zip-confirm" id="zip-confirm" role="alert" hidden>
+      <span id="zip-confirm-text"></span>
+      <button type="button" id="zip-anyway">Download anyway</button>
+      <button type="button" id="zip-recrop">Crop all again</button>
+    </div>
+    <p class="zip-status" id="zip-status" role="alert"></p>
+    <ol class="results" id="results" aria-label="Files"></ol>
     <label class="drop" id="drop">
       <input type="file" id="file" accept="application/pdf,.pdf" multiple>
       <span class="drop-main">Drop PDFs here or <span class="pick">choose files</span></span>
@@ -261,7 +264,7 @@
 </div>
 
 <footer>
-  <p>Free software under the <a href="LICENSE">GNU AGPL&nbsp;3.0</a>. <a href="https://github.com/notdevelopers-dev/pdf-cropping">Source code</a> and <a href="THIRD_PARTY_NOTICES.md">third-party notices</a>.
+  <p>Free software under the <a href="LICENSE.txt">GNU AGPL&nbsp;3.0</a>. <a href="https://github.com/notdevelopers-dev/pdf-cropping">Source code</a> and <a href="THIRD_PARTY_NOTICES.md">third-party notices</a>.
   Cropping follows <a href="https://github.com/abarker/pdfCropMargins">pdfCropMargins</a> by Allen Barker; PDF rendering by <a href="https://mupdf.com/">MuPDF</a> from Artifex.</p>
 </footer>
 </body>
