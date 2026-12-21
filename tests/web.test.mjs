@@ -58,6 +58,15 @@ test("the password is passed beside argv and never shows up in option errors", (
   assert.ok(!buildArgs(DEFAULTS).some(a => /password|^-pw$|^-x$|^-y$/.test(a)));
 });
 
+test("keeping the original file name is not an option and does not change the preset", () => {
+  assert.deepEqual(buildArgs({ ...DEFAULTS, keepName: true }), buildArgs(DEFAULTS));
+  assert.equal(matchPreset({ ...DEFAULTS, keepName: true }), "default");
+  assert.equal(matchPreset({ ...PRESETS.book, keepName: true }), "book");
+  assert.equal(importSettings(exportSettings({ ...DEFAULTS, keepName: true }, null)).settings.keepName, true);
+  assert.throws(() => importSettings(JSON.stringify({ format: "pdf-cropping-settings", version: 1, settings: { keepName: "yes" } })),
+                /keepName.*true or false/);
+});
+
 test("settings file round-trips, including custom options", () => {
   const s = { ...DEFAULTS, left: 12.5, uniform: false };
   assert.deepEqual(importSettings(exportSettings(s, null)), { settings: s, customCmd: null });

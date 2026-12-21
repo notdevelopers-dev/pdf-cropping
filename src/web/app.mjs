@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Інтерфейс: налаштування, черга файлів, перегляд сторінок, ZIP, файл налаштувань, офлайн.
-import { SCHEMA, DEFAULTS, PRESETS, matchPreset, normalizeSettings, validateSettings, buildArgs, splitArgs,
+import { SCHEMA, DEFAULTS, PRESETS, PAGE_ONLY, matchPreset, normalizeSettings, validateSettings, buildArgs, splitArgs,
          formatArgs, fmtBytes, exportSettings, importSettings } from "./options.mjs";
 import { parseArgs, ArgError } from "./pdfcropmargins/argparse.mjs";
 import { crc32, makeZip } from "./zip.mjs";
@@ -157,6 +157,7 @@ function refresh() {
   const custom = customCmd !== null, restore = settings.mode === "restore";
   for (const c of controls) {
     const k = c.dataset.key;
+    if (PAGE_ONLY.includes(k)) continue;                     // не опція: діє і з власними опціями, і при відновленні
     c.disabled = custom || (restore && k !== "mode") || (k === "ignorePages" && !settings.uniform);
   }
   $("settings").classList.toggle("custom", custom);
@@ -170,6 +171,7 @@ function refresh() {
   $("cmd-reset").hidden = !custom;
   if (custom) $("advanced").open = true;
   validate();
+  for (const row of rows) nameResult(row);
   refreshFiles();
 }
 
@@ -214,7 +216,10 @@ $("cmd").addEventListener("input", () => {
 $("cmd-reset").addEventListener("click", () => { customCmd = null; showSettings(); save(); $("cmd").focus(); });
 
 for (const b of document.querySelectorAll("[data-preset]")) {
-  b.addEventListener("click", () => { settings = { ...PRESETS[b.dataset.preset] }; customCmd = null; showSettings(); save(); });
+  b.addEventListener("click", () => {
+    const keep = Object.fromEntries(PAGE_ONLY.map(k => [k, settings[k]]));   // набір не чіпає налаштувань сторінки
+    settings = { ...PRESETS[b.dataset.preset], ...keep }; customCmd = null; showSettings(); save();
+  });
 }
 
 function settingsMessage(text, error = false) {
@@ -398,7 +403,7 @@ function reset(row) {
   for (const u of row.urls) URL.revokeObjectURL(u);
   row.urls.clear();
   row.preview?.box.remove();
-  row.preview = null; row.result = null; row.download = null;
+  row.preview = null; row.result = null; row.download = null; row.cropName = null;
   row.meta.textContent = fmtBytes(row.file.size);
 }
 
@@ -470,8 +475,9 @@ async function process(row) {
     const blob = new Blob([r.output], { type: "application/pdf" });
     addPreview(row, blob, password);
     // -o "" у власних опціях дає порожнє ім'я: тоді — звичайне ім'я результату
-    const outName = r.outputName || file.name.replace(/(\.pdf)?$/i, "_cropped.pdf");
-    done(row, `Cropped in ${(r.ms / 1000).toFixed(1)} s.` + notes(r), blob, outName, "Download", r.crc);
+    row.cropName = r.outputName || file.name.replace(/(\.pdf)?$/i, "_cropped.pdf");
+    row.namedByOption = outfileGiven(argv);
+    done(row, `Cropped in ${(r.ms / 1000).toFixed(1)} s.` + notes(r), blob, pdfName(row), "Download", r.crc);
     row.meta.textContent = `${row.pages ? `${row.pages} ${row.pages === 1 ? "page" : "pages"}, ` : ""}${fmtBytes(file.size)} → ${fmtBytes(blob.size)}`;
   } else if (r.cropDataText != null) {
     const bytes = new TextEncoder().encode(r.cropDataText);
@@ -513,6 +519,25 @@ async function process(row) {
 const MEMORY_ERROR = /malloc|out of memory|allocation failed|Cannot enlarge memory|memory access out of bounds|Overly large image/i;
 const firstLine = (s) => (s ? String(s).split("\n")[0] : "");
 const notes = (r) => (r.warnings?.length ? ` Note: ${r.warnings[0]}` : "");
+
+/** Чи задано ім'я результату опцією -o (тоді воно головніше за «Keep the original file name»). */
+function outfileGiven(argv) {
+  try { return parseArgs(["file.pdf", ...argv]).args.outfile?.length > 0; } catch { return false; }
+}
+/** Ім'я обрізаного PDF: як дав pdfCropMargins або, якщо так вибрано, як в оригіналу. */
+function pdfName(row) {
+  if (!settings.keepName || row.namedByOption) return row.cropName;
+  return /\.pdf$/i.test(row.file.name) ? row.file.name : `${row.file.name}.pdf`;
+}
+/** Перейменовує готовий результат, коли змінюється «Keep the original file name». */
+function nameResult(row) {
+  if (!row.cropName || !row.result || !row.download) return;
+  const name = pdfName(row);
+  if (name === row.result.name) return;
+  row.result.name = name;
+  row.download.download = name;
+  row.download.setAttribute("aria-label", `Download ${name}`);
+}
 
 function done(row, text, blob, filename, label, crc) {
   row.state = "done"; row.li.className = "done";

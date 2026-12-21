@@ -193,6 +193,35 @@ test("several results download as one ZIP", async () => {
   assert.equal(await page.locator(".results li").count(), 0);
 });
 
+test("results can keep the original file name", async () => {
+  await dropAndWait([plain, long]);
+  const link = page.locator(".results li").first().locator("a.download");
+  assert.equal(await link.getAttribute("download"), "plain_cropped.pdf");
+  await page.getByText("Output", { exact: true }).click();
+  await page.check("#o-keepname");
+  assert.equal(await page.inputValue("#cmd"), "-s -u -cs -p4 30 3 30 3");          // не опція
+  assert.equal(await link.getAttribute("download"), "plain.pdf");                  // уже готові теж перейменовано
+  assert.equal(await link.getAttribute("aria-label"), "Download plain.pdf");
+  assert.equal((await downloadLast()).name, "long.pdf");
+  const [dl] = await Promise.all([page.waitForEvent("download"), page.click("#zip")]);
+  assert.deepEqual([...readZip(fs.readFileSync(await dl.path())).keys()], ["plain.pdf", "long.pdf"]);
+  // готовий набір не скидає галочку; -o у власних опціях головніше
+  await page.getByRole("button", { name: "Book pages" }).click();
+  assert.ok(await page.isChecked("#o-keepname"));
+  await page.click("#defaults");
+  assert.ok(!(await page.isChecked("#o-keepname")));
+  await page.check("#o-keepname");
+  await page.evaluate(() => { document.getElementById("advanced").open = true; });
+  await page.fill("#cmd", "-u -o named.pdf");
+  assert.ok(!(await page.isDisabled("#o-keepname")));
+  await page.click("#clear");
+  await dropAndWait([plain]);
+  assert.equal((await downloadLast()).name, "named.pdf");
+  await page.click("#cmd-reset");
+  await page.click("#defaults");
+  await page.click("#clear");
+});
+
 test("settings can be saved to a file and loaded back", async () => {
   await page.fill("#m-left", "12");
   const [dl] = await Promise.all([page.waitForEvent("download"), page.click("#settings-export")]);

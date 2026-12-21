@@ -21,7 +21,9 @@ Each file is cropped as soon as it is added.
 - **Settings** (left panel) are the pdfCropMargins options with plain names: the share of each margin
   to keep, extra trimming and edges to ignore in points, cropping all pages alike, odd and even pages
   separately, centering, which pages to crop, a fixed page shape, how white is detected (threshold,
-  smoothing for scans), undoing an earlier crop, and keeping undo information.
+  smoothing for scans), undoing an earlier crop, and keeping undo information. Results are named
+  like pdfCropMargins names them (`report_cropped.pdf`); **Keep the original file name** saves them
+  as `report.pdf` instead.
   Every setting explains itself on hover or with its **?** button. **Presets** set common combinations.
   *Command line* shows the matching pdfCropMargins options and accepts any other option, except
   the ones that need Ghostscript or pdftoppm.
@@ -86,7 +88,7 @@ npm test
 | `test:unit` | argument parsing, rounding and image filters against Python, value by value |
 | `test:e2e` | 97 option sets × the test PDFs and the edge-case files (broken page boxes, odd `/Rotate` and `/Info` values, damaged undo data, pages too large to render), including the presets and setting combinations of the website (`tests/ui_cases.mjs`): output files, crop data, warnings and exit codes |
 | `test:restore` | restoring files cropped by the other implementation, both ways |
-| `test:browser` | the built site in Chromium: same bytes as Node, passwords, errors, presets, explanations, extra settings, cropping again, page previews, ZIP, skipped non-PDFs, keyboard focus, cancelling, a crashed engine, settings files, offline use, updates in this and other tabs, no network requests |
+| `test:browser` | the built site in Chromium: same bytes as Node, passwords, errors, file names, presets, explanations, extra settings, cropping again, page previews, ZIP, skipped non-PDFs, keyboard focus, cancelling, a crashed engine, settings files, offline use, updates in this and other tabs, no network requests |
 
 `test:e2e` also takes your own files: put them in `tests/work/corpus/` after `test:corpus`.
 

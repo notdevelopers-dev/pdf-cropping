@@ -36,7 +36,12 @@ export const SCHEMA = Object.freeze({
   smooths: int(0, 0, 10),                                                     // -ns
   mode: oneOf("crop", ["crop", "restore"]),                                   // -r
   saveUndo: bool(true),                                                       // без -A
+  // не опція pdfCropMargins, а лише сторінки: назвати результат так само, як оригінал
+  keepName: bool(false),
 });
+
+/** Налаштування сторінки, які не стають опціями й не входять у готові набори. */
+export const PAGE_ONLY = Object.freeze(["keepName"]);
 
 export const DEFAULTS = Object.freeze(Object.fromEntries(Object.entries(SCHEMA).map(([k, v]) => [k, v.def])));
 
@@ -51,7 +56,7 @@ export const PRESETS = Object.freeze({
 /** Який готовий набір збігається з налаштуваннями (або null). */
 export function matchPreset(settings) {
   const s = normalizeSettings(settings);
-  return Object.keys(PRESETS).find(name => Object.keys(SCHEMA).every(k => PRESETS[name][k] === s[k])) ?? null;
+  return Object.keys(PRESETS).find(name => Object.keys(SCHEMA).every(k => PAGE_ONLY.includes(k) || PRESETS[name][k] === s[k])) ?? null;
 }
 
 /** Приводить значення до допустимих. Рядки з чисел приймаються (так їх дають поля вводу). */

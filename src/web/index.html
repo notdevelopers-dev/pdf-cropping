@@ -208,6 +208,10 @@
         <label class="check"><input type="checkbox" id="o-undo" data-key="saveUndo" aria-describedby="tip-undo"> Keep undo information in the file</label>
         <span class="tip" role="tooltip" id="tip-undo">Stores the original page size inside the cropped PDF, so the crop can be undone later. Turn off only if another program has trouble with it.</span>
       </div>
+      <div class="field">
+        <label class="check"><input type="checkbox" id="o-keepname" data-key="keepName" aria-describedby="tip-keepname"> Keep the original file name</label>
+        <span class="tip" role="tooltip" id="tip-keepname">Names the result like the original, for example report.pdf instead of report_cropped.pdf. In a ZIP, repeated names get a number. A name given with -o on the command line is still used.</span>
+      </div>
     </details>
 
     <details class="group advanced" id="advanced">
